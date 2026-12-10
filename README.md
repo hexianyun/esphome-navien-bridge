@@ -109,6 +109,7 @@ Full pinout and circuits: **[WIRING.en.md](WIRING.en.md)** (中文: [WIRING.md](
 | Entity | Type |
 |---|---|
 | Water temperature / Setpoint | sensor |
+| Room temperature (optional DS18B20 on GPIO17) | sensor |
 | Panel power / Burning* / Inserted | binary sensor |
 | Insert / Setpoint override / Remote power allowed | switch |
 | Remote setpoint (40–80 °C) | number |

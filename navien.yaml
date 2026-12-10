@@ -43,7 +43,17 @@ navien_bus:
   relay2_pin: GPIO16 # bus wire 2 (external 10k pull-down!)
   auto_insert: true
 
+one_wire:
+  - platform: gpio
+    pin: GPIO17
+    id: room_bus
+
 sensor:
+  - platform: dallas_temp
+    one_wire_id: room_bus
+    id: room_temp
+    name: "室温 Room"
+    update_interval: 30s
   - platform: navien_bus
     navien_bus_id: navien
     kind: water
@@ -107,7 +117,7 @@ font:
   - file: "gfonts://Noto+Sans+SC"
     id: font_cn
     size: 24
-    glyphs: "壁挂炉水温设定燃烧中待机开关模块已介入旁路0123456789°"
+    glyphs: "壁挂炉室温水设定燃烧中待机开关模块已介入旁路0123456789°"
   - file: "gfonts://Noto+Sans+SC@700"
     id: font_big
     size: 64
@@ -145,10 +155,14 @@ display:
       } else {
         it.printf(120, 120, id(font_big), Color(0xFF, 0xFF, 0xFF), TextAlign::CENTER, "%.0f°", id(water_temp).state);
       }
-      if (std::isnan(id(setpoint_temp).state)) {
+      if (std::isnan(id(setpoint_temp).state) && std::isnan(id(room_temp).state)) {
         it.print(120, 195, id(font_cn), Color(0xAA, 0xAA, 0xAA), TextAlign::TOP_CENTER, "设定 --");
-      } else {
+      } else if (std::isnan(id(room_temp).state)) {
         it.printf(120, 195, id(font_cn), Color(0xAA, 0xAA, 0xAA), TextAlign::TOP_CENTER, "设定 %.0f°", id(setpoint_temp).state);
+      } else if (std::isnan(id(setpoint_temp).state)) {
+        it.printf(120, 195, id(font_cn), Color(0xAA, 0xAA, 0xAA), TextAlign::TOP_CENTER, "室温 %.1f°", id(room_temp).state);
+      } else {
+        it.printf(120, 195, id(font_cn), Color(0xAA, 0xAA, 0xAA), TextAlign::TOP_CENTER, "设定 %.0f° 室温 %.1f°", id(setpoint_temp).state, id(room_temp).state);
       }
       if (!id(panel_power).state) {
         it.print(120, 240, id(font_cn), Color(0x66, 0x66, 0x66), TextAlign::TOP_CENTER, "关机");
