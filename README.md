@@ -111,6 +111,7 @@ Full pinout and circuits: **[WIRING.en.md](WIRING.en.md)** (中文: [WIRING.md](
 | Water temperature / Setpoint | sensor |
 | Room temperature (optional DS18B20 on GPIO17) | sensor |
 | Check for firmware update | button |
+| Wi-Fi signal / IP address | sensor / text_sensor |
 | Panel power / Burning* / Inserted | binary sensor |
 | Insert / Setpoint override / Remote power allowed | switch |
 | Remote setpoint (40–80 °C) | number |
@@ -140,9 +141,11 @@ external_components:
 ### Firmware updates
 
 From v1.1.0 the firmware can update itself online: the device checks
-`firmware/manifest.json` (served via GitHub Pages) every 6 hours, and
-Home Assistant shows a **Firmware Update** entity when a newer version
-is published — install it from HA, no USB cable needed. To publish a
+`firmware/manifest.json` (served via GitHub Pages) daily, or on demand
+via the **Check Update** button in Home Assistant. When a newer version
+is published, HA shows it on the **Firmware Update** entity — install
+it from HA, no USB cable needed. Wi-Fi credentials entered via the
+provisioning hotspot survive updates. To publish a
 release, bump `project.version` in `navien.yaml`, build, refresh the
 `.ota.bin` and its md5 in `firmware/manifest.json`, and push.
 

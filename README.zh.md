@@ -102,6 +102,7 @@ NR-15S 总线逆向结果（Navien Ace 30K，主板 GBC100B）：
 | 水温 / 设定温度 | sensor |
 | 室温（可选 DS18B20，接 GPIO17） | sensor |
 | 检查固件更新 | button |
+| WiFi 信号 / IP 地址 | sensor / text_sensor |
 | 温控器开机 / 燃烧中* / 模块已介入 | binary sensor |
 | 模块介入 / 远程改温 / 远程开机允许 | switch |
 | 远程设定温度（40–80℃） | number |
@@ -127,10 +128,11 @@ external_components:
 
 ### 固件在线升级
 
-v1.1.0 起固件支持在线自升级：设备每 6 小时检查一次
-`firmware/manifest.json`（经 GitHub Pages 托管），有新版本时 Home
-Assistant 里会出现「固件更新」实体，在 HA 里点安装即可，不用再插
-USB 线。发布新版的方法：改 `navien.yaml` 里的 `project.version`，
+v1.1.0 起固件支持在线自升级：设备每天检查一次
+`firmware/manifest.json`（经 GitHub Pages 托管），也可以在 Home
+Assistant 里点「检查更新」按钮立即检查；有新版本时「固件更新」
+实体会提示，在 HA 里点安装即可，不用再插 USB 线。配网存入的
+WiFi 凭据升级不会丢。发布新版的方法：改 `navien.yaml` 里的 `project.version`，
 编译后更新 `firmware/` 里的 `.ota.bin` 与 manifest 中的 md5，再推送。
 
 ## 已知边界（v1）
