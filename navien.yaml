@@ -7,7 +7,7 @@ esphome:
   friendly_name: 壁挂炉桥接模块
   project:
     name: "hexianyun.esphome-navien-bridge"
-    version: "1.1.0"
+    version: "1.2.0"
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -141,11 +141,15 @@ font:
   - file: "gfonts://Noto+Sans+SC"
     id: font_cn
     size: 24
-    glyphs: "壁挂炉室温水设定燃烧中待机开关模块已介入旁路0123456789°"
+    glyphs: "壁挂炉室温水设定燃烧中待机开关模块已介入旁路0123456789°-."
   - file: "gfonts://Noto+Sans+SC@700"
     id: font_big
     size: 64
     glyphs: "0123456789°-."
+  - file: "gfonts://Noto+Sans+SC@700"
+    id: font_status
+    size: 36
+    glyphs: "燃烧中待机关"
 
 output:
   - platform: ledc
@@ -168,35 +172,69 @@ display:
       width: 240
       height: 320
     rotation: 0
-    invert_colors: true
+    invert_colors: false
     update_interval: 1s
     lambda: |-
-      it.fill(Color(0, 0, 0));
-      it.print(120, 6, id(font_cn), Color(0x88, 0x88, 0x88), TextAlign::TOP_CENTER, "壁挂炉");
-      it.print(120, 48, id(font_cn), Color(0xFF, 0xFF, 0xFF), TextAlign::TOP_CENTER, "水温");
-      if (std::isnan(id(water_temp).state)) {
-        it.print(120, 120, id(font_big), Color(0xFF, 0xFF, 0xFF), TextAlign::CENTER, "--");
+      auto bg = Color(10, 14, 20);
+      auto muted = Color(130, 145, 165);
+      auto white = Color(240, 245, 250);
+      auto track = Color(32, 42, 58);
+      it.fill(bg);
+      it.print(120, 10, id(font_cn), muted, TextAlign::TOP_CENTER, "壁挂炉");
+      it.filled_rectangle(95, 42, 50, 3, Color(60, 200, 170));
+      it.print(120, 54, id(font_cn), muted, TextAlign::TOP_CENTER, "水温");
+      float w = id(water_temp).state;
+      Color accent = muted;
+      if (!std::isnan(w)) {
+        if (w < 40) accent = Color(80, 180, 255);
+        else if (w <= 55) accent = Color(60, 220, 170);
+        else accent = Color(255, 150, 60);
+        it.printf(120, 112, id(font_big), accent, TextAlign::CENTER, "%.0f°", w);
       } else {
-        it.printf(120, 120, id(font_big), Color(0xFF, 0xFF, 0xFF), TextAlign::CENTER, "%.0f°", id(water_temp).state);
+        it.print(120, 112, id(font_big), muted, TextAlign::CENTER, "--");
       }
-      if (std::isnan(id(setpoint_temp).state) && std::isnan(id(room_temp).state)) {
-        it.print(120, 195, id(font_cn), Color(0xAA, 0xAA, 0xAA), TextAlign::TOP_CENTER, "设定 --");
-      } else if (std::isnan(id(room_temp).state)) {
-        it.printf(120, 195, id(font_cn), Color(0xAA, 0xAA, 0xAA), TextAlign::TOP_CENTER, "设定 %.0f°", id(setpoint_temp).state);
-      } else if (std::isnan(id(setpoint_temp).state)) {
-        it.printf(120, 195, id(font_cn), Color(0xAA, 0xAA, 0xAA), TextAlign::TOP_CENTER, "室温 %.1f°", id(room_temp).state);
+      it.filled_rectangle(24, 158, 192, 6, track);
+      if (!std::isnan(w)) {
+        float frac = (w - 20.0f) / 60.0f;
+        if (frac < 0) frac = 0;
+        if (frac > 1) frac = 1;
+        it.filled_rectangle(24, 158, (int) (192 * frac), 6, accent);
+      }
+      float sp = id(setpoint_temp).state;
+      if (!std::isnan(sp)) {
+        float frac = (sp - 20.0f) / 60.0f;
+        if (frac < 0) frac = 0;
+        if (frac > 1) frac = 1;
+        it.filled_rectangle(24 + (int) (192 * frac) - 1, 154, 2, 14, white);
+      }
+      it.print(62, 180, id(font_cn), muted, TextAlign::TOP_CENTER, "设定");
+      it.print(178, 180, id(font_cn), muted, TextAlign::TOP_CENTER, "室温");
+      if (std::isnan(sp)) {
+        it.print(62, 206, id(font_cn), white, TextAlign::TOP_CENTER, "--");
       } else {
-        it.printf(120, 195, id(font_cn), Color(0xAA, 0xAA, 0xAA), TextAlign::TOP_CENTER, "设定 %.0f° 室温 %.1f°", id(setpoint_temp).state, id(room_temp).state);
+        it.printf(62, 206, id(font_cn), white, TextAlign::TOP_CENTER, "%.0f°", sp);
       }
+      float rt = id(room_temp).state;
+      if (std::isnan(rt)) {
+        it.print(178, 206, id(font_cn), white, TextAlign::TOP_CENTER, "--");
+      } else {
+        it.printf(178, 206, id(font_cn), white, TextAlign::TOP_CENTER, "%.1f°", rt);
+      }
+      it.filled_rectangle(24, 242, 192, 1, track);
+      const char *st;
+      Color sc;
+      int tw;
       if (!id(panel_power).state) {
-        it.print(120, 240, id(font_cn), Color(0x66, 0x66, 0x66), TextAlign::TOP_CENTER, "关机");
+        st = "关机"; sc = Color(140, 150, 160); tw = 72;
       } else if (id(burning_state).state) {
-        it.print(120, 240, id(font_cn), Color(0xFF, 0x66, 0x00), TextAlign::TOP_CENTER, "燃烧中");
+        st = "燃烧中"; sc = Color(255, 110, 40); tw = 108;
       } else {
-        it.print(120, 240, id(font_cn), Color(0x33, 0xCC, 0x66), TextAlign::TOP_CENTER, "待机");
+        st = "待机"; sc = Color(60, 200, 120); tw = 72;
       }
+      it.filled_circle(120 - tw / 2 - 16, 268, 6, sc);
+      it.print(120, 250, id(font_status), sc, TextAlign::TOP_CENTER, st);
       if (id(inserted_state).state) {
-        it.print(120, 282, id(font_cn), Color(0x33, 0x99, 0xFF), TextAlign::TOP_CENTER, "模块已介入");
+        it.print(120, 292, id(font_cn), Color(90, 170, 255), TextAlign::TOP_CENTER, "模块已介入");
       } else {
-        it.print(120, 282, id(font_cn), Color(0xFF, 0xCC, 0x00), TextAlign::TOP_CENTER, "旁路");
+        it.print(120, 292, id(font_cn), Color(255, 200, 60), TextAlign::TOP_CENTER, "旁路");
       }
