@@ -123,6 +123,14 @@ external_components:
     components: [navien_bus]
 ```
 
+### 固件在线升级
+
+v1.1.0 起固件支持在线自升级：设备每 6 小时检查一次
+`firmware/manifest.json`（经 GitHub Pages 托管），有新版本时 Home
+Assistant 里会出现「固件更新」实体，在 HA 里点安装即可，不用再插
+USB 线。发布新版的方法：改 `navien.yaml` 里的 `project.version`，
+编译后更新 `firmware/` 里的 `.ota.bin` 与 manifest 中的 md5，再推送。
+
 ## 已知边界（v1）
 
 - 温控器面板本身关机时，远程只能监控、不能远程开机（v1 不伪造整套

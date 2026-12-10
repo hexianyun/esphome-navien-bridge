@@ -134,6 +134,15 @@ external_components:
     components: [navien_bus]
 ```
 
+### Firmware updates
+
+From v1.1.0 the firmware can update itself online: the device checks
+`firmware/manifest.json` (served via GitHub Pages) every 6 hours, and
+Home Assistant shows a **Firmware Update** entity when a newer version
+is published — install it from HA, no USB cable needed. To publish a
+release, bump `project.version` in `navien.yaml`, build, refresh the
+`.ota.bin` and its md5 in `firmware/manifest.json`, and push.
+
 ## Known limitations (v1)
 
 - If the thermostat panel itself is off, the boiler can be monitored but

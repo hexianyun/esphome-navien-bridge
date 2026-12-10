@@ -5,6 +5,9 @@
 esphome:
   name: navien-bridge
   friendly_name: 壁挂炉桥接模块
+  project:
+    name: "hexianyun.esphome-navien-bridge"
+    version: "1.1.0"
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -18,6 +21,18 @@ api:
 
 ota:
   - platform: esphome
+  - platform: http_request
+
+http_request:
+  useragent: esphome/navien-bridge
+  timeout: 10s
+
+update:
+  - platform: http_request
+    id: fw_update
+    name: "固件更新 Firmware Update"
+    source: https://hexianyun.github.io/esphome-navien-bridge/firmware/manifest.json
+    update_interval: 6h
 
 wifi:
   ssid: !secret wifi_ssid
