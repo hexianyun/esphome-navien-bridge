@@ -101,6 +101,7 @@ NR-15S 总线逆向结果（Navien Ace 30K，主板 GBC100B）：
 |---|---|
 | 水温 / 设定温度 | sensor |
 | 室温（可选 DS18B20，接 GPIO17） | sensor |
+| 检查固件更新 | button |
 | 温控器开机 / 燃烧中* / 模块已介入 | binary sensor |
 | 模块介入 / 远程改温 / 远程开机允许 | switch |
 | 远程设定温度（40–80℃） | number |

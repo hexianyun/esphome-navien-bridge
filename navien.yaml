@@ -7,7 +7,7 @@ esphome:
   friendly_name: 壁挂炉桥接模块
   project:
     name: "hexianyun.esphome-navien-bridge"
-    version: "1.2.0"
+    version: "1.2.1"
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -32,7 +32,15 @@ update:
     id: fw_update
     name: "固件更新 Firmware Update"
     source: https://hexianyun.github.io/esphome-navien-bridge/firmware/manifest.json
-    update_interval: 6h
+    update_interval: 24h
+
+button:
+  - platform: template
+    id: check_update_btn
+    name: "检查更新 Check Update"
+    icon: "mdi:update"
+    on_press:
+      - lambda: 'id(fw_update).check();'
 
 wifi:
   ssid: !secret wifi_ssid
