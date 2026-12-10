@@ -112,8 +112,9 @@ NR-15S 总线逆向结果（Navien Ace 30K，主板 GBC100B）：
 ## 安装
 
 1. 克隆本仓库（或按下方方式在 ESPHome 里直接引用）。
-2. `cp secrets.example.yaml secrets.yaml`，填入你的 WiFi 名和密码。
-3. 首次用 USB 刷入：`esphome run navien.yaml`；之后走 OTA。
+2. 首次用 USB 刷入：`esphome run navien.yaml`；之后走 OTA。
+3. 首次开机设备会发出 `Navien Bridge` 热点，连上它填入家里 WiFi。
+   凭据存在设备里，固件升级不会丢，不用重新配网。
 4. 按 `WIRING.md` 完成硬件制作与台架验证，**通过后再**串入壁挂炉总线。
 
 在自己的 ESPHome 配置里直接引用本组件：

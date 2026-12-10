@@ -122,8 +122,10 @@ confirmed against a live boiler.
 ## Installation
 
 1. Clone this repo (or reference it directly from ESPHome, see below).
-2. `cp secrets.example.yaml secrets.yaml` and fill in your Wi-Fi credentials.
-3. First flash over USB: `esphome run navien.yaml` — later updates are OTA.
+2. First flash over USB: `esphome run navien.yaml` — later updates are OTA.
+3. On first boot the device opens a `Navien Bridge` hotspot; join it and
+   enter your Wi-Fi credentials. They are stored on the device and
+   survive firmware updates.
 4. Build and bench-test the hardware per `WIRING.en.md` **before** wiring
    it into the boiler bus.
 

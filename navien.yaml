@@ -7,7 +7,7 @@ esphome:
   friendly_name: 壁挂炉桥接模块
   project:
     name: "hexianyun.esphome-navien-bridge"
-    version: "1.2.1"
+    version: "1.2.2"
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -43,8 +43,11 @@ button:
       - lambda: 'id(fw_update).check();'
 
 wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
+  # No SSID/password baked in on purpose: on first boot, join the
+  # "Navien Bridge" hotspot and enter your Wi-Fi there. Credentials
+  # stored that way survive firmware updates; with a baked-in SSID,
+  # ESPHome keys the stored credentials by config hash, so every
+  # config change would wipe them and force re-provisioning.
   # If the device cannot reach GitHub directly (e.g. it sits behind a
   # proxy router), give it a static IP with the proxy router as gateway —
   # ESPHome's http_request has no explicit proxy setting, but traffic
