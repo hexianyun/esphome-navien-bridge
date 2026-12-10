@@ -63,6 +63,8 @@ Relays released = original system. Relays energized = the module forwards
 every frame between the two segments and may rewrite setpoint frames or
 substitute the OFF frame when remote control is active.
 
+![Wiring overview](images/wiring-overview.png)
+
 ## Protocol
 
 Reverse engineered from the NR-15S bus (Navien Ace 30K, main board GBC100B):
@@ -138,9 +140,11 @@ external_components:
   With the panel on, remote setpoint changes and remote power-off work.
 - 45 °C has a second encoding (`Data = temp + 105`); the firmware
   recognises and rewrites both forms.
-- Tested only on the author's Navien Ace 30K (2017, NR-15S thermostat,
-  GBC100B board). Other Navien models using the NR-15S bus may work —
-  reports welcome.
+- Tested only on the author's boiler: **Navien Ace 30K, model
+  L1G34-NAVIEN ACE30K** (manufactured 2017-11; rated heating output
+  30 kW, natural gas 12T), with the NR-15S thermostat and GBC100B main
+  board. Other Navien models using the NR-15S bus may work — reports
+  welcome.
 
 ## License
 
