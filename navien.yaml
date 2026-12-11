@@ -7,7 +7,7 @@ esphome:
   friendly_name: 壁挂炉桥接模块
   project:
     name: "hexianyun.esphome-navien-bridge"
-    version: "1.3.6"
+    version: "1.3.7"
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -165,28 +165,32 @@ spi:
 font:
   - file: "gfonts://Noto+Sans+SC@700"
     id: f_title
-    size: 24
+    size: 16
     glyphs: "壁挂炉"
   - file: "gfonts://Noto+Sans+SC"
     id: f_small
-    size: 14
-    glyphs: "远程改温启关模块已介入未设定0123456789.°:IPV- "
+    size: 12
+    glyphs: "远程开关设定0123456789.°:：IPV- "
   - file: "gfonts://Noto+Sans+SC"
     id: f_label
-    size: 20
+    size: 14
     glyphs: "水温"
   - file: "gfonts://Noto+Sans+SC@700"
     id: f_big
-    size: 76
+    size: 54
     glyphs: "0123456789°-."
   - file: "gfonts://Noto+Sans+SC"
     id: f_line
-    size: 23
+    size: 20
     glyphs: "设定室温0123456789°-. "
   - file: "gfonts://Noto+Sans+SC@700"
     id: f_status
-    size: 18
-    glyphs: "燃烧中关机待"
+    size: 16
+    glyphs: "燃烧中待机关"
+  - file: "gfonts://Noto+Sans+SC"
+    id: f_mod
+    size: 14
+    glyphs: "模块已介入未"
 
 output:
   - platform: ledc
@@ -212,13 +216,14 @@ display:
     invert_colors: false
     update_interval: 1s
     lambda: |-
-      auto bg = Color(8, 12, 20);
-      auto band = Color(16, 22, 34);
-      auto white = Color(240, 245, 250);
-      auto gray = Color(150, 160, 175);
-      auto dim = Color(80, 90, 105);
-      auto cyan = Color(90, 200, 255);
-      auto orange = Color(255, 140, 40);
+      auto bg = Color(13, 17, 23);
+      auto divider = Color(42, 52, 65);
+      auto white = Color(255, 255, 255);
+      auto label_gray = Color(148, 163, 184);
+      auto dim = Color(90, 102, 120);
+      auto sky = Color(56, 189, 248);
+      auto orange = Color(249, 115, 22);
+      auto green = Color(34, 197, 94);
       auto rrect = [&](int x, int y, int w, int h, int r, Color c) {
         it.filled_rectangle(x + r, y, w - 2 * r, h, c);
         it.filled_rectangle(x, y + r, w, h - 2 * r, c);
@@ -228,8 +233,7 @@ display:
         it.filled_circle(x + w - r - 1, y + h - r - 1, r, c);
       };
       it.fill(bg);
-      it.filled_rectangle(0, 0, 320, 34, band);
-      it.print(10, 5, id(f_title), white, TextAlign::TOP_LEFT, "壁挂炉");
+      it.print(8, 8, id(f_title), white, TextAlign::TOP_LEFT, "壁挂炉");
       float rssi = id(wifi_rssi).state;
       int bars = 0;
       if (!std::isnan(rssi)) {
@@ -239,106 +243,100 @@ display:
         else if (rssi > -80) bars = 1;
       }
       for (int i = 0; i < 4; i++) {
-        int bh = 4 + i * 3;
-        it.filled_rectangle(84 + i * 6, 24 - bh, 4, bh, i < bars ? cyan : Color(45, 58, 78));
+        int bh = 3 + i * 3;
+        it.filled_rectangle(64 + i * 5, 22 - bh, 3, bh, i < bars ? sky : divider);
       }
       if (id(ip_addr).state.empty()) {
-        it.print(112, 10, id(f_small), gray, TextAlign::TOP_LEFT, "--");
+        it.printf(88, 10, id(f_small), label_gray, TextAlign::TOP_LEFT, "-- V%s", ESPHOME_PROJECT_VERSION);
       } else {
-        it.printf(112, 10, id(f_small), gray, TextAlign::TOP_LEFT, "%s", id(ip_addr).state.c_str());
+        it.printf(88, 10, id(f_small), label_gray, TextAlign::TOP_LEFT, "%s V%s", id(ip_addr).state.c_str(), ESPHOME_PROJECT_VERSION);
       }
       if (id(remote_override_sw).state) {
         float rsp = id(remote_setpoint_num).state;
-        it.print(278, 10, id(f_small), white, TextAlign::TOP_RIGHT, "远程改温 启");
         if (std::isnan(rsp)) {
-          it.print(282, 10, id(f_small), cyan, TextAlign::TOP_LEFT, "--");
+          it.print(312, 10, id(f_small), sky, TextAlign::TOP_RIGHT, "远程：开 --");
         } else {
-          it.printf(282, 10, id(f_small), cyan, TextAlign::TOP_LEFT, "%.0f°", rsp);
+          it.printf(312, 10, id(f_small), sky, TextAlign::TOP_RIGHT, "远程：开 %.0f°", rsp);
         }
       } else {
-        it.print(312, 10, id(f_small), gray, TextAlign::TOP_RIGHT, "远程改温 关");
+        it.print(312, 10, id(f_small), label_gray, TextAlign::TOP_RIGHT, "远程：关");
       }
-      it.filled_rectangle(122, 44, 1, 138, Color(35, 45, 60));
-      it.filled_rectangle(226, 44, 1, 138, Color(35, 45, 60));
+      it.filled_rectangle(0, 32, 320, 1, divider);
+      it.filled_rectangle(118, 40, 1, 128, divider);
+      it.filled_rectangle(218, 40, 1, 128, divider);
       float w = id(water_temp).state;
       if (std::isnan(w)) {
-        it.print(61, 102, id(f_big), dim, TextAlign::CENTER, "--");
+        it.print(57, 96, id(f_big), dim, TextAlign::CENTER, "--");
       } else {
-        it.printf(61, 102, id(f_big), cyan, TextAlign::CENTER, "%.0f°", w);
+        it.printf(57, 96, id(f_big), sky, TextAlign::CENTER, "%.0f°", w);
       }
-      it.print(61, 146, id(f_label), cyan, TextAlign::TOP_CENTER, "水温");
+      it.print(57, 130, id(f_label), sky, TextAlign::TOP_CENTER, "水温");
       float sp = id(setpoint_temp).state;
       if (std::isnan(sp)) {
-        it.print(174, 74, id(f_line), white, TextAlign::TOP_CENTER, "设定 --");
+        it.print(168, 64, id(f_line), white, TextAlign::TOP_CENTER, "设定 --");
       } else {
-        it.printf(174, 74, id(f_line), white, TextAlign::TOP_CENTER, "设定 %.0f°", sp);
+        it.printf(168, 64, id(f_line), white, TextAlign::TOP_CENTER, "设定 %.0f°", sp);
       }
-      it.filled_rectangle(134, 110, 80, 1, Color(35, 45, 60));
+      it.filled_rectangle(132, 102, 72, 1, divider);
       float rt = id(room_temp).state;
       if (std::isnan(rt)) {
-        it.print(174, 122, id(f_line), white, TextAlign::TOP_CENTER, "室温 --");
+        it.print(168, 116, id(f_line), white, TextAlign::TOP_CENTER, "室温 --");
       } else {
-        it.printf(174, 122, id(f_line), white, TextAlign::TOP_CENTER, "室温 %.1f°", rt);
+        it.printf(168, 116, id(f_line), white, TextAlign::TOP_CENTER, "室温 %.1f°", rt);
       }
       int seg;
       Color pill;
       Color pill_text;
-      if (id(burning_state).state && id(panel_power).state) { seg = 0; pill = Color(255, 150, 40); pill_text = Color(20, 20, 20); }
-      else if (!id(panel_power).state) { seg = 1; pill = Color(90, 100, 115); pill_text = white; }
-      else { seg = 2; pill = Color(40, 170, 95); pill_text = white; }
-      const char *labels[3] = {"燃烧中", "关机", "待机"};
-      int centers_y[3] = {61, 91, 117};
-      rrect(272 - 44, centers_y[seg] - 13, 88, 26, 13, pill);
+      if (id(burning_state).state && id(panel_power).state) { seg = 0; pill = orange; pill_text = Color(20, 20, 20); }
+      else if (id(panel_power).state) { seg = 1; pill = Color(51, 65, 85); pill_text = white; }
+      else { seg = 2; pill = Color(75, 85, 99); pill_text = white; }
+      const char *labels[3] = {"燃烧中", "待机", "关机"};
+      int centers_y[3] = {64, 96, 128};
+      rrect(269 - 44, centers_y[seg] - 13, 88, 26, 13, pill);
       for (int i = 0; i < 3; i++) {
-        Color tc = (i == seg) ? pill_text : gray;
+        Color tc = (i == seg) ? pill_text : dim;
         if (i == 0 && seg == 0) {
-          it.filled_circle(240, 65, 5, pill_text);
-          it.filled_triangle(235, 65, 245, 65, 240, 52, pill_text);
-          it.print(280, centers_y[i] - 9, id(f_status), tc, TextAlign::TOP_CENTER, labels[i]);
+          it.filled_circle(240, 68, 5, pill_text);
+          it.filled_triangle(235, 68, 245, 68, 240, 55, pill_text);
+          it.print(277, centers_y[i] - 8, id(f_status), tc, TextAlign::TOP_CENTER, labels[i]);
         } else {
-          it.print(272, centers_y[i] - 9, id(f_status), tc, TextAlign::TOP_CENTER, labels[i]);
+          it.print(269, centers_y[i] - 8, id(f_status), tc, TextAlign::TOP_CENTER, labels[i]);
         }
       }
-      it.filled_rectangle(236, 138, 72, 1, Color(35, 45, 60));
+      it.filled_rectangle(232, 148, 74, 1, divider);
       bool ins = id(inserted_state).state;
-      it.filled_circle(240, 153, 4, ins ? Color(60, 220, 130) : dim);
-      it.print(250, 146, id(f_small), ins ? white : dim, TextAlign::TOP_LEFT, "模块已介入");
-      it.filled_circle(240, 175, 4, ins ? dim : Color(255, 190, 70));
-      it.print(250, 168, id(f_small), ins ? dim : white, TextAlign::TOP_LEFT, "模块未介入");
+      it.filled_circle(238, 167, 4, ins ? green : dim);
+      it.print(248, 160, id(f_mod), ins ? white : label_gray, TextAlign::TOP_LEFT, ins ? "模块已介入" : "模块未介入");
       int mx = -1;
       if (!std::isnan(sp)) {
         float frac = (sp - 20.0f) / 60.0f;
         if (frac < 0) frac = 0;
         if (frac > 1) frac = 1;
-        mx = 16 + (int) (192 * frac);
+        mx = 10 + (int) (200 * frac);
         int lx = mx;
-        if (lx < 40) lx = 40;
+        if (lx < 36) lx = 36;
         if (lx > 184) lx = 184;
-        it.printf(lx, 186, id(f_small), orange, TextAlign::TOP_CENTER, "设定 %.0f°", sp);
-        it.filled_triangle(mx - 5, 200, mx + 5, 200, mx, 206, orange);
+        it.printf(lx, 180, id(f_small), orange, TextAlign::TOP_CENTER, "设定 %.0f°", sp);
       }
-      for (int i = 0; i < 48; i++) {
-        float t = 20.0f + i * 1.25f;
-        int r, g, b;
-        if (t < 45) {
-          float f = (t - 20.0f) / 25.0f;
-          r = 50 + (int) (10 * f); g = 130 + (int) (80 * f); b = 255 - (int) (55 * f);
-        } else if (t < 60) {
-          float f = (t - 45.0f) / 15.0f;
-          r = 60 + (int) (180 * f); g = 210 - (int) (10 * f); b = 200 - (int) (140 * f);
-        } else {
-          float f = (t - 60.0f) / 20.0f;
-          r = 240 + (int) (15 * f); g = 200 - (int) (90 * f); b = 60 - (int) (30 * f);
-        }
-        it.filled_rectangle(16 + i * 4, 208, 4, 6, Color(r, g, b));
-      }
+      rrect(10, 198, 200, 10, 5, divider);
       if (!std::isnan(w)) {
         float frac = (w - 20.0f) / 60.0f;
         if (frac < 0) frac = 0;
         if (frac > 1) frac = 1;
-        it.filled_rectangle(16 + (int) (192 * frac) - 1, 206, 2, 10, white);
+        int fw = (int) (200 * frac);
+        for (int i = 0; i < fw; i++) {
+          float t = 20.0f + i * 0.3f;
+          int r, g, b;
+          if (t < 50) {
+            float f = (t - 20.0f) / 30.0f;
+            r = 56 + (int) (60 * f); g = 189 - (int) (20 * f); b = 248 - (int) (120 * f);
+          } else {
+            float f = (t - 50.0f) / 30.0f;
+            r = 116 + (int) (133 * f); g = 169 - (int) (54 * f); b = 128 - (int) (106 * f);
+          }
+          it.filled_rectangle(10 + i, 198, 1, 10, Color(r, g, b));
+        }
       }
-      if (mx >= 0) it.filled_rectangle(mx - 1, 208, 2, 6, Color(20, 20, 20));
-      it.print(16, 216, id(f_small), gray, TextAlign::TOP_LEFT, "20°");
-      it.print(208, 216, id(f_small), gray, TextAlign::TOP_RIGHT, "80°");
-      it.printf(312, 222, id(f_small), dim, TextAlign::TOP_RIGHT, "V%s", ESPHOME_PROJECT_VERSION);
+      if (mx >= 0) it.filled_rectangle(mx - 1, 195, 3, 16, orange);
+      it.print(10, 212, id(f_small), label_gray, TextAlign::TOP_LEFT, "40°");
+      it.print(210, 212, id(f_small), label_gray, TextAlign::TOP_RIGHT, "80°");
