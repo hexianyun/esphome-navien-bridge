@@ -7,7 +7,7 @@ esphome:
   friendly_name: 壁挂炉桥接模块
   project:
     name: "hexianyun.esphome-navien-bridge"
-    version: "1.3.5"
+    version: "1.3.6"
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -170,7 +170,7 @@ font:
   - file: "gfonts://Noto+Sans+SC"
     id: f_small
     size: 14
-    glyphs: "远程改温启关模块已介入未设定0123456789.°:IPV-"
+    glyphs: "远程改温启关模块已介入未设定0123456789.°:IPV- "
   - file: "gfonts://Noto+Sans+SC"
     id: f_label
     size: 20
@@ -182,7 +182,7 @@ font:
   - file: "gfonts://Noto+Sans+SC"
     id: f_line
     size: 23
-    glyphs: "设定室温0123456789°-."
+    glyphs: "设定室温0123456789°-. "
   - file: "gfonts://Noto+Sans+SC@700"
     id: f_status
     size: 18
