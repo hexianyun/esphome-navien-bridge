@@ -29,7 +29,7 @@ uint32_t make_setpoint_frame(int temp_c, bool alt_encoding) {
 static bool decode_at(const std::vector<Run> &runs, size_t start, DecodedFrame &out) {
   if (start + 1 >= runs.size())
     return false;
-  if (!runs[start].low || runs[start].dur < 700 || runs[start].dur > 1300)
+  if (!runs[start].low || runs[start].dur < 500 || runs[start].dur > 1600)
     return false;
   if (runs[start + 1].low)
     return false;
@@ -217,7 +217,7 @@ void NavienBus::feed_edge_(int ci, uint32_t t, bool pin_high) {
 void NavienBus::push_run_(int ci, bool bus_low, uint32_t dur) {
   Channel &c = ch_[ci];
   c.runs.push_back({bus_low, dur});
-  if (c.runs.size() > 96) {  // runaway protection
+  if (c.runs.size() > 512) {  // runaway protection
     c.runs.clear();
     return;
   }
@@ -234,7 +234,7 @@ void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
   if (!inserted_) {
     // Bypass: the thermostat-side channel hears the whole bus (the boiler-side
     // channel is disconnected by the relays). Decode for monitoring only.
-    if (ci == 1) {
+    {
       static uint32_t last_dbg_ms = 0;
       uint32_t now_ms = millis();
       bool dbg = (now_ms - last_dbg_ms) > 2000;
@@ -406,6 +406,16 @@ void NavienBus::loop() {
 
 void NavienBus::update() {
   uint32_t now = millis();
+  static uint32_t last_stat_ms = 0;
+  if (now - last_stat_ms > 5000) {
+    last_stat_ms = now;
+    for (int ci = 0; ci < 2; ci++) {
+      Channel &c = ch_[ci];
+      ESP_LOGI(TAG, "STAT ch%d edges=%u runs=%u pin_high=%d ok=%u bad=%u inserted=%d", ci,
+               (unsigned) c.edge_head, (unsigned) c.runs.size(), (int) c.cur_pin_high,
+               (unsigned) c.frames_ok, (unsigned) c.frames_bad, (int) inserted_);
+    }
+  }
   // --- health / insertion management ---
   bool traffic = last_any_frame_ms_ != 0 && (now - last_any_frame_ms_) < 3000;
   if (traffic) {
