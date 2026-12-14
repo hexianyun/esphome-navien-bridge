@@ -105,6 +105,8 @@ class NavienBus : public PollingComponent {
     std::array<uint32_t, EDGE_N> edge_t{};
     std::array<uint8_t, EDGE_N> edge_lvl{};  // pin level after the edge
     volatile uint32_t edge_head = 0;         // written by ISR
+    volatile uint32_t edge_total = 0;
+    uint8_t sample_lvl = 0;
     uint32_t edge_tail = 0;                  // read by loop
     // run builder (pin HIGH = bus LOW through the PC817 receiver)
     bool cur_pin_high = false;  // pin level of the currently open run
@@ -153,6 +155,8 @@ class NavienBus : public PollingComponent {
   uint32_t healthy_since_ms_{0};
 
   static void IRAM_ATTR isr_(void *arg);
+  static void sample_cb_(void *arg);
+  esp_timer_handle_t sample_timer_ = nullptr;
   void feed_edge_(int c, uint32_t t_us, bool pin_high);
   void push_run_(int c, bool bus_low, uint32_t dur_us);
   void emit_frame_(int c, const std::vector<Run> &burst_runs);

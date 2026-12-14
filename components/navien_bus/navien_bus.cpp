@@ -144,6 +144,28 @@ void IRAM_ATTR NavienBus::isr_(void *arg) {
   c.edge_head = next;
 }
 
+void NavienBus::sample_cb_(void *arg) {
+  auto *bus = (NavienBus *) arg;
+  uint32_t t = (uint32_t) esp_timer_get_time();
+  for (int i = 0; i < 2; i++) {
+    Channel &c = bus->ch_[i];
+    if (c.tx_active)
+      continue;
+    uint8_t lvl = (uint8_t) gpio_get_level(c.rx_gpio);
+    if (lvl != c.sample_lvl) {
+      c.sample_lvl = lvl;
+      uint32_t head = c.edge_head;
+      uint32_t next = (head + 1) % Channel::EDGE_N;
+      if (next == c.edge_tail)
+        continue;
+      c.edge_t[head] = t;
+      c.edge_lvl[head] = lvl;
+      c.edge_head = next;
+      c.edge_total++;
+    }
+  }
+}
+
 void NavienBus::setup() {
   gpio_num_t rx_gpios[2] = {pin_num(rx_a_pin_), pin_num(rx_b_pin_)};
   gpio_num_t tx_gpios[2] = {pin_num(tx_a_pin_), pin_num(tx_b_pin_)};
@@ -168,6 +190,7 @@ void NavienBus::setup() {
     gpio_set_level(c.tx_gpio, 0);  // PC817 LED off = bus released
 
     c.cur_pin_high = gpio_get_level(c.rx_gpio) != 0;
+    c.sample_lvl = c.cur_pin_high ? 1 : 0;
     c.cur_run_start = (uint32_t) esp_timer_get_time();
 
     isr_ctx[i] = {this, i};
@@ -188,8 +211,18 @@ void NavienBus::setup() {
   esp_err_t err = gpio_install_isr_service(0);
   if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
     ESP_LOGW(TAG, "ISR service install: %s", esp_err_to_name(err));
-  for (int i = 0; i < 2; i++)
-    gpio_isr_handler_add(ch_[i].rx_gpio, &NavienBus::isr_, &isr_ctx[i]);
+  for (int i = 0; i < 2; i++) {
+    esp_err_t e = gpio_isr_handler_add(ch_[i].rx_gpio, &NavienBus::isr_, &isr_ctx[i]);
+    ESP_LOGI(TAG, "isr handler ch%d gpio%d -> %s", i, (int) ch_[i].rx_gpio, esp_err_to_name(e));
+  }
+  // Polling sampler as the reliable edge source (25us): GPIO ISR delivery
+  // proved unreliable in this ESPHome build (edges stayed 0 on the bench).
+  esp_timer_create_args_t sargs{};
+  sargs.callback = &NavienBus::sample_cb_;
+  sargs.arg = this;
+  sargs.name = "navien_sample";
+  esp_timer_create(&sargs, &sample_timer_);
+  esp_timer_start_periodic(sample_timer_, 25);
 
   insert_requested_ = auto_insert_;
   ESP_LOGI(TAG, "setup done, auto_insert=%s", YESNO(auto_insert_));
@@ -412,7 +445,7 @@ void NavienBus::update() {
     for (int ci = 0; ci < 2; ci++) {
       Channel &c = ch_[ci];
       ESP_LOGI(TAG, "STAT ch%d edges=%u runs=%u pin_high=%d ok=%u bad=%u inserted=%d", ci,
-               (unsigned) c.edge_head, (unsigned) c.runs.size(), (int) c.cur_pin_high,
+               (unsigned) c.edge_total, (unsigned) c.runs.size(), (int) c.cur_pin_high,
                (unsigned) c.frames_ok, (unsigned) c.frames_bad, (int) inserted_);
     }
   }
