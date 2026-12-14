@@ -1,7 +1,7 @@
 #pragma once
 // Navien NR-15S two-wire bus MITM bridge (ESP32-S3 + PC817 + 2ch relay).
 //
-// Protocol (reverse engineered 2026-12; see README.md, "Protocol" section):
+// Protocol (reverse engineered 2026-12-03/04, see navien-note.md):
 //   Idle high (22 V). Frame = sync ~1000us low + ~1000us high, then 20 bits,
 //   ~219.5us/bit, MSB first, low=1 / high=0.
 //   Layout: [Cmd 4][Checksum 4][fixed 0x3][Data 8]

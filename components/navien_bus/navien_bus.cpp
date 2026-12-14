@@ -235,9 +235,26 @@ void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
     // Bypass: the thermostat-side channel hears the whole bus (the boiler-side
     // channel is disconnected by the relays). Decode for monitoring only.
     if (ci == 1) {
-      for (auto &f : decode_all(train))
+      static uint32_t last_dbg_ms = 0;
+      uint32_t now_ms = millis();
+      bool dbg = (now_ms - last_dbg_ms) > 2000;
+      if (dbg) {
+        last_dbg_ms = now_ms;
+        std::string rs;
+        for (auto &r : train) {
+          char buf[24];
+          snprintf(buf, sizeof(buf), "%s%u ", r.low ? "L" : "H", (unsigned) r.dur);
+          rs += buf;
+        }
+        ESP_LOGI(TAG, "DBG train runs=%u: %s", (unsigned) train.size(), rs.c_str());
+      }
+      for (auto &f : decode_all(train)) {
+        if (dbg)
+          ESP_LOGI(TAG, "DBG frame %05X cmd=%X data=%u ok=%d chk=%d", (unsigned) f.value,
+                   (unsigned) f.cmd, (unsigned) f.data, (int) f.ok, (int) f.checksum_ok);
         if (f.ok)
           note_traffic_(f);
+      }
     }
     return;
   }

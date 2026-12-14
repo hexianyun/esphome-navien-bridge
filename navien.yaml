@@ -7,7 +7,7 @@ esphome:
   friendly_name: 壁挂炉桥接模块
   project:
     name: "hexianyun.esphome-navien-bridge"
-    version: "1.3.9"
+    version: "1.3.10"
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -43,20 +43,15 @@ button:
       - lambda: 'id(fw_update).check();'
 
 wifi:
-  # No SSID/password baked in on purpose: on first boot, join the
-  # "Navien Bridge" hotspot and enter your Wi-Fi there. Credentials
-  # stored that way survive firmware updates; with a baked-in SSID,
-  # ESPHome keys the stored credentials by config hash, so every
-  # config change would wipe them and force re-provisioning.
-  # If the device cannot reach GitHub directly (e.g. it sits behind a
-  # proxy router), give it a static IP with the proxy router as gateway —
-  # ESPHome's http_request has no explicit proxy setting, but traffic
-  # routed via such a gateway goes through the proxy:
-  # manual_ip:
-  #   static_ip: 192.168.1.39
-  #   gateway: 192.168.1.200   # your proxy router
-  #   subnet: 255.255.255.0
-  #   dns1: 223.5.5.5
+  # No SSID/password baked in on purpose: credentials entered via the
+  # "Navien Bridge" hotspot are stored under a fixed key and survive
+  # firmware updates. (With a baked-in SSID, ESPHome keys the stored
+  # credentials by config hash, so every config change wipes them.)
+  # DHCP everywhere (works at home and elsewhere). At home, the main
+  # router's DHCP static binding gives this device a fixed IP with the
+  # soft router as gateway, so its traffic goes through the proxy and
+  # can reach GitHub for online firmware updates. (ESPHome's
+  # http_request has no explicit proxy setting.)
   ap:
     ssid: "Navien Bridge"
 
