@@ -444,7 +444,7 @@ void NavienBus::update() {
     last_stat_ms = now;
     for (int ci = 0; ci < 2; ci++) {
       Channel &c = ch_[ci];
-      ESP_LOGI(TAG, "STAT ch%d edges=%u runs=%u pin_high=%d ok=%u bad=%u inserted=%d", ci,
+      ESP_LOGI(TAG, "STAT ch%d gpio=%d lvl=%d edges=%u runs=%u pin_high=%d ok=%u bad=%u inserted=%d", ci, (int) c.rx_gpio, (int) gpio_get_level(c.rx_gpio),
                (unsigned) c.edge_total, (unsigned) c.runs.size(), (int) c.cur_pin_high,
                (unsigned) c.frames_ok, (unsigned) c.frames_bad, (int) inserted_);
     }
