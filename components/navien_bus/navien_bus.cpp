@@ -180,7 +180,6 @@ void NavienBus::setup() {
     rx_cfg.pin_bit_mask = 1ULL << c.rx_gpio;
     rx_cfg.mode = GPIO_MODE_INPUT;
     rx_cfg.pull_up_en = GPIO_PULLUP_ENABLE;  // backup; board has external 10k
-    rx_cfg.intr_type = GPIO_INTR_ANYEDGE;
     gpio_config(&rx_cfg);
 
     gpio_config_t tx_cfg{};
@@ -208,15 +207,9 @@ void NavienBus::setup() {
     gpio_set_level(relay_gpios[i], 0);  // relays off = bypass (fail-safe)
   }
 
-  esp_err_t err = gpio_install_isr_service(0);
-  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
-    ESP_LOGW(TAG, "ISR service install: %s", esp_err_to_name(err));
-  for (int i = 0; i < 2; i++) {
-    esp_err_t e = gpio_isr_handler_add(ch_[i].rx_gpio, &NavienBus::isr_, &isr_ctx[i]);
-    ESP_LOGI(TAG, "isr handler ch%d gpio%d -> %s", i, (int) ch_[i].rx_gpio, esp_err_to_name(e));
-  }
-  // Polling sampler as the reliable edge source (25us): GPIO ISR delivery
-  // proved unreliable in this ESPHome build (edges stayed 0 on the bench).
+  // Polling sampler is the sole edge source (25us): GPIO ISR delivery
+  // proved unreliable in this ESPHome build (edges stayed 0 on the bench),
+  // and running both would double-count edges if the ISR ever fired.
   esp_timer_create_args_t sargs{};
   sargs.callback = &NavienBus::sample_cb_;
   sargs.arg = this;
@@ -285,7 +278,7 @@ void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
         if (dbg)
           ESP_LOGI(TAG, "DBG frame %05X cmd=%X data=%u ok=%d chk=%d", (unsigned) f.value,
                    (unsigned) f.cmd, (unsigned) f.data, (int) f.ok, (int) f.checksum_ok);
-        if (f.ok)
+        if (f.ok && (f.checksum_ok || f.value == 0xAB300))
           note_traffic_(f);
       }
     }
@@ -467,10 +460,16 @@ void NavienBus::update() {
     fault_latched_ = true;
   }
 
+  // --- stale expiry: do not leave old temperatures standing in HA ---
+  if (last_board_frame_ms_ != 0 && (now - last_board_frame_ms_) > 10000)
+    water_temp_ = NAN;
+  if (last_panel_frame_ms_ != 0 && (now - last_panel_frame_ms_) > 10000)
+    effective_setpoint_ = NAN;
+
   // --- entity publishing ---
-  if (water_sensor_ != nullptr && !std::isnan(water_temp_))
+  if (water_sensor_ != nullptr)
     water_sensor_->publish_state(water_temp_);
-  if (setpoint_sensor_ != nullptr && !std::isnan(effective_setpoint_))
+  if (setpoint_sensor_ != nullptr)
     setpoint_sensor_->publish_state(effective_setpoint_);
   if (power_binary_ != nullptr)
     power_binary_->publish_state(panel_on_);
