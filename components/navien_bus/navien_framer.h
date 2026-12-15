@@ -61,7 +61,12 @@ class Framer {
   }
 
   bool overflowed() const { return overflow_; }
-  uint32_t last_edge_us() const { return cur_run_start_; }
+  // Use the same full uptime snapshot as poll(). Only the short edge age
+  // is computed modulo 2^32 us. A successful poll limits it to 60 s.
+  uint64_t last_edge_ms(uint64_t now_us) const {
+    const uint32_t age_us = static_cast<uint32_t>(now_us) - cur_run_start_;
+    return (now_us - age_us) / 1000;
+  }
   void reset() {
     runs_.clear();
     have_sync_ = false;

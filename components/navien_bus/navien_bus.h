@@ -98,8 +98,8 @@ class NavienBus : public PollingComponent {
     esp_timer_handle_t tx_timer = nullptr;
     // stats
     uint32_t last_frame_ms = 0;
-    uint32_t last_valid_ms = 0;  // last checksum-ok frame on this segment
-    uint32_t first_fresh_ms = 0;  // first valid frame after insert request
+    uint64_t last_valid_ms = 0;  // last checksum-ok frame on this segment
+    uint64_t first_fresh_ms = 0;  // first valid frame after insert request
     uint32_t frames_ok = 0;
     uint32_t frames_bad = 0;
     uint32_t bad_streak = 0;
@@ -139,7 +139,7 @@ class NavienBus : public PollingComponent {
   static void IRAM_ATTR isr_(void *arg);
   static void sample_cb_(void *arg);
   esp_timer_handle_t sample_timer_ = nullptr;
-  void emit_frame_(int c, const std::vector<Run> &burst_runs, uint32_t rx_time_ms);
+  void emit_frame_(int c, const std::vector<Run> &burst_runs, uint64_t rx_time_ms);
   void on_frame_(int from_ch, const std::vector<Run> &runs, const DecodedFrame &f);
   bool tx_start_(int c, const std::vector<Run> &runs);
   void stop_tx_();

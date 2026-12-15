@@ -41,3 +41,8 @@ fault latch, manual retry/exit, insert-window expiry.
 
     g++ -std=c++17 -Wall -I components/navien_bus tests/test_receive_path.cpp -o /tmp/test_rx
     /tmp/test_rx
+
+The receive-path suite also simulates a week of 1 Hz health checks and
+replays frames near 32-bit microsecond and millisecond rollover, at 2 h,
+24 h and 7 days. It checks delayed processing, the 10 s silence boundary,
+real signal loss and manual retry without waiting for wall-clock time.

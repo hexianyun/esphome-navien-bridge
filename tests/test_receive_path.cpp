@@ -42,7 +42,67 @@ static std::set<uint32_t> replay(std::vector<Run> runs, uint32_t loop_us, uint32
   return seen;
 }
 
+// Replay a complete frame ending at a known absolute time. Only the edge
+// buffer and poll() use low 32 bits, exactly as in NavienBus::loop().
+static uint64_t receive_ms(uint64_t end_us, uint32_t delay_us) {
+  Framer fr;
+  uint64_t t = end_us - 6390;
+  fr.seed(static_cast<uint32_t>(t - 3000), false);
+  fr.feed_edge(static_cast<uint32_t>(t), true);
+  auto runs = synthesize_frame(0xCA3FF);
+  for (size_t i = 0; i < runs.size(); ++i) {
+    t += runs[i].dur;
+    fr.feed_edge(static_cast<uint32_t>(t), i + 1 < runs.size() && runs[i + 1].low);
+  }
+  const uint64_t now_us = end_us + delay_us;
+  std::vector<Run> train;
+  if (!fr.poll(static_cast<uint32_t>(now_us), train) || decode_burst(train).value != 0xCA3FF)
+    return 0;
+  return fr.last_edge_ms(now_us);
+}
+
+static void test_uptime() {
+  constexpr uint64_t wrap = 1ULL << 32;
+  constexpr uint64_t hour = 3600000000ULL;
+  // A 51 ms backlog crosses the same boundary as the sampled frame.
+  for (uint64_t boundary : {wrap, 2 * hour, 24 * hour, 168 * hour, wrap * 1000}) {
+    const auto before = receive_ms(boundary - 123, 51000);
+    const auto after = receive_ms(boundary + 123, 4101);
+    CHECK(before == (boundary - 123) / 1000, "edge before boundary lost");
+    CHECK(after == (boundary + 123) / 1000, "edge after boundary lost");
+    InsertMachine m;
+    m.request_insert(boundary / 1000 - 200);
+    m.update(boundary / 1000 + 60, before, after, 0, 0, 1, 1, before, after);
+    CHECK(m.state() == InsertState::INSERTED, "establish across boundary");
+    m.update(after + 10000, after, after + 9999, 0, 0, 2, 3);
+    CHECK(m.state() == InsertState::INSERTED, "silence at exact threshold");
+    m.update(after + 10001, after, after + 9999, 0, 0, 2, 3);
+    CHECK(m.state() == InsertState::FAULT && !m.relays_on(), "real A silence");
+    m.request_insert(after + 11000, 2, 3);
+    auto retry = receive_ms(boundary + 11200000, 51000);
+    m.update(after + 12000, retry, retry, 0, 0, 3, 4, retry, retry);
+    CHECK(m.state() == InsertState::INSERTED, "retry after boundary");
+  }
+  // Keep an established link alive over every microsecond rollover in a week.
+  InsertMachine link;
+  link.request_insert(0);
+  Framer fr;
+  bool healthy = true;
+  for (uint32_t sec = 1; sec <= 7 * 86400; ++sec) {
+    uint64_t now_us = uint64_t(sec) * 1000000;
+    fr.seed(static_cast<uint32_t>(now_us - 51000), false);
+    uint64_t rx = fr.last_edge_ms(now_us);
+    link.update(now_us / 1000, rx, rx, 0, 0, sec, sec);
+    if (rx != now_us / 1000 - 51 || link.state() != InsertState::INSERTED) {
+      healthy = false;
+      break;
+    }
+  }
+  CHECK(healthy, "one week of uninterrupted traffic");
+}
+
 int main() {
+  test_uptime();
   // 02320 board frame with long internal high run, various loop periods
   auto frame = synthesize_frame(0x02320);
   // stretch one high run to 2319us like capture-3 (insert extra idle-like

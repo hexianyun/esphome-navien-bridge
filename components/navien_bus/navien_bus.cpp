@@ -116,7 +116,7 @@ void NavienBus::setup() {
   if (auto_insert_) {
     ch_[0].first_fresh_ms = 0;
     ch_[1].first_fresh_ms = 0;
-    machine_.request_insert((uint32_t) (esp_timer_get_time() / 1000),
+    machine_.request_insert(esp_timer_get_time() / 1000,
                             ch_[0].frames_ok, ch_[1].frames_ok);
   }
   apply_machine_();
@@ -132,7 +132,7 @@ void NavienBus::dump_config() {
 // ---------------------------------------------------------------------------
 // RX: edges -> runs -> trains -> frames.
 // Pin level semantics: pin HIGH = bus LOW (PC817 receiver inverts).
-void NavienBus::emit_frame_(int ci, const std::vector<Run> &train, uint32_t rx_time_ms) {
+void NavienBus::emit_frame_(int ci, const std::vector<Run> &train, uint64_t rx_time_ms) {
   Channel &c = ch_[ci];
   c.last_frame_ms = millis();
   if (!machine_.relays_on()) {
@@ -339,7 +339,7 @@ void NavienBus::set_inserted_request(bool ins) {
     }
     ch_[0].first_fresh_ms = 0;
     ch_[1].first_fresh_ms = 0;
-    machine_.request_insert((uint32_t) (esp_timer_get_time() / 1000),
+    machine_.request_insert(esp_timer_get_time() / 1000,
                             ch_[0].frames_ok, ch_[1].frames_ok);
   }
   else
@@ -372,10 +372,10 @@ void NavienBus::loop() {
     }
     // Time snapshot AFTER draining edges, so poll never sees a time
     // earlier than the newest edge it just fed the framer.
-    uint32_t now_us = (uint32_t) esp_timer_get_time();
+    const uint64_t now_us = esp_timer_get_time();
     std::vector<Run> train;
-    if (c.framer.poll(now_us, train) && train.size() > 2)
-      emit_frame_(ci, train, c.framer.last_edge_us() / 1000);
+    if (c.framer.poll(static_cast<uint32_t>(now_us), train) && train.size() > 2)
+      emit_frame_(ci, train, c.framer.last_edge_ms(now_us));
   }
 }
 
@@ -393,7 +393,7 @@ void NavienBus::update() {
                (int) machine_.state(), machine_.fault_reason());
     }
   }
-  uint32_t now_sample = (uint32_t) (esp_timer_get_time() / 1000);
+  const uint64_t now_sample = esp_timer_get_time() / 1000;
   if (machine_.update(now_sample, ch_[0].last_valid_ms, ch_[1].last_valid_ms,
                       ch_[0].bad_streak, ch_[1].bad_streak,
                       ch_[0].frames_ok, ch_[1].frames_ok,
