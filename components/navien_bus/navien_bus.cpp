@@ -114,7 +114,10 @@ void NavienBus::setup() {
   esp_timer_start_periodic(sample_timer_, 25);
 
   if (auto_insert_)
-    machine_.request_insert(millis(), ch_[0].frames_ok, ch_[1].frames_ok);
+    ch_[0].first_fresh_ms = 0;
+    ch_[1].first_fresh_ms = 0;
+    machine_.request_insert((uint32_t) (esp_timer_get_time() / 1000),
+                            ch_[0].frames_ok, ch_[1].frames_ok);
   apply_machine_();
   ESP_LOGI(TAG, "setup done, auto_insert=%s", YESNO(auto_insert_));
 }
@@ -153,7 +156,7 @@ void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
           ESP_LOGI(TAG, "DBG frame %05X cmd=%X data=%u ok=%d chk=%d", (unsigned) f.value,
                    (unsigned) f.cmd, (unsigned) f.data, (int) f.ok, (int) f.checksum_ok);
         if (f.ok && (f.checksum_ok || f.value == 0xAB300)) {
-          c.last_valid_ms = millis();
+          c.last_valid_ms = (uint32_t) (esp_timer_get_time() / 1000);
           c.bad_streak = 0;
           note_traffic_(f);
         }
@@ -169,7 +172,9 @@ void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
   }
   c.frames_ok++;
   c.bad_streak = 0;
-  c.last_valid_ms = millis();
+  c.last_valid_ms = (uint32_t) (esp_timer_get_time() / 1000);
+  if (machine_.state() == InsertState::INSERTING && c.first_fresh_ms == 0)
+    c.first_fresh_ms = c.last_valid_ms;
   note_traffic_(f);
   on_frame_(ci, train, f);
 }
@@ -181,6 +186,7 @@ void NavienBus::note_traffic_(const DecodedFrame &f) {
     water_temp_ = (float) f.data;
     last_water_ms_ = now;
     last_board_frame_ms_ = now;
+    last_burning_ms_ = now;  // cmd0 proves board alive; burning=false is valid
     if (burning_score_ > 0)
       burning_score_--;
   } else if (f.cmd == 0x4 || f.cmd == 0x5) {
@@ -302,13 +308,14 @@ bool NavienBus::tx_step_(int ci) {
     c.tx_active = false;
     return true;
   }
-  const Run &r = c.tx_runs[c.tx_idx++];
+  Run r;
   portENTER_CRITICAL(&c.tx_mux);
-  if (!c.tx_active || c.tx_gen.load() != gen) {
+  if (!c.tx_active || c.tx_gen.load() != gen || c.tx_idx >= c.tx_runs.size()) {
     gpio_set_level(c.tx_gpio, 0);
     portEXIT_CRITICAL(&c.tx_mux);
     return false;
   }
+  r = c.tx_runs[c.tx_idx++];  // copy by value inside the lock
   gpio_set_level(c.tx_gpio, r.low ? 1 : 0);  // LED on = pull bus low
   portEXIT_CRITICAL(&c.tx_mux);
   if (esp_timer_start_once(c.tx_timer, r.dur > 40 ? r.dur : 40) != ESP_OK ||
@@ -331,7 +338,10 @@ void NavienBus::set_inserted_request(bool ins) {
                           gpio_get_level(ch_[ci].rx_gpio) != 0);
       ch_[ci].sample_lvl = (uint8_t) gpio_get_level(ch_[ci].rx_gpio);
     }
-    machine_.request_insert(millis(), ch_[0].frames_ok, ch_[1].frames_ok);
+    ch_[0].first_fresh_ms = 0;
+    ch_[1].first_fresh_ms = 0;
+    machine_.request_insert((uint32_t) (esp_timer_get_time() / 1000),
+                            ch_[0].frames_ok, ch_[1].frames_ok);
   }
   else
     machine_.request_bypass();
@@ -384,9 +394,11 @@ void NavienBus::update() {
                (int) machine_.state(), machine_.fault_reason());
     }
   }
-  if (machine_.update(now, ch_[0].last_valid_ms, ch_[1].last_valid_ms,
+  uint32_t now_sample = (uint32_t) (esp_timer_get_time() / 1000);
+  if (machine_.update(now_sample, ch_[0].last_valid_ms, ch_[1].last_valid_ms,
                       ch_[0].bad_streak, ch_[1].bad_streak,
-                      ch_[0].frames_ok, ch_[1].frames_ok))
+                      ch_[0].frames_ok, ch_[1].frames_ok,
+                      ch_[0].first_fresh_ms, ch_[1].first_fresh_ms))
     apply_machine_();
 
   // --- stale expiry, per quantity ---

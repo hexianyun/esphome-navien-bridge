@@ -69,6 +69,7 @@ class Framer {
     cur_pin_high_ = false;
     cur_run_start_ = 0;
     last_sync_start_ = 0;
+    resync_ = false;
   }
   // Re-seed after reset with the current pin level so the next edge
   // closes a run of known level/duration instead of resurrecting state.
@@ -77,11 +78,20 @@ class Framer {
     started_ = true;
     cur_pin_high_ = pin_high;
     cur_run_start_ = t_us;
+    resync_ = true;  // discard everything until a real inter-frame gap
   }
   size_t size() const { return runs_.size(); }
 
  private:
   void push_run(bool bus_low, uint32_t dur, uint32_t start_us) {
+    if (resync_) {
+      // A partial frame straddling the seed moment must never be decoded:
+      // only a >=2ms idle-high gap (inter-frame is ~193ms; sync-high is
+      // 1ms) proves we are between frames.
+      if (!bus_low && dur >= 2000)
+        resync_ = false;
+      return;
+    }
     if (bus_low && dur >= 500 && dur <= 1600) {
       last_sync_start_ = start_us;
       have_sync_ = true;
@@ -100,6 +110,7 @@ class Framer {
   uint32_t last_sync_start_ = 0;
   bool have_sync_ = false;
   bool overflow_ = false;
+  bool resync_ = false;
 };
 
 }  // namespace navien_bus

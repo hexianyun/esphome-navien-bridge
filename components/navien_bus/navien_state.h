@@ -34,6 +34,8 @@ class InsertMachine {
     insert_start_ms_ = now_ms;
     base_ok_a_ = ok_a;  // fresh = valid-frame counter advanced past this
     base_ok_b_ = ok_b;
+    first_a_ms_ = 0;
+    first_b_ms_ = 0;
     fault_reason_ = "";
   }
   void request_bypass() {
@@ -44,7 +46,8 @@ class InsertMachine {
   // segment (0 = never). Returns true if state changed.
   bool update(uint32_t now_ms, uint32_t last_valid_a, uint32_t last_valid_b,
               uint32_t bad_streak_a, uint32_t bad_streak_b,
-              uint32_t ok_a = 0, uint32_t ok_b = 0) {
+              uint32_t ok_a = 0, uint32_t ok_b = 0,
+              uint32_t first_a = 0, uint32_t first_b = 0) {
     switch (state_) {
       case InsertState::INSERTING: {
         // Window expiry is judged FIRST: frames arriving after the
@@ -53,12 +56,22 @@ class InsertMachine {
         // window, not by when update() happens to run: a delayed check
         // (loop block) must not reject frames that arrived in-window,
         // and frames after the window never confirm.
-        bool fresh_a = ok_a > base_ok_a_ &&
-                       (int32_t) (last_valid_a - insert_start_ms_) > 0 &&
-                       (uint32_t) (last_valid_a - insert_start_ms_) <= INSERT_WINDOW_MS;
-        bool fresh_b = ok_b > base_ok_b_ &&
-                       (int32_t) (last_valid_b - insert_start_ms_) > 0 &&
-                       (uint32_t) (last_valid_b - insert_start_ms_) <= INSERT_WINDOW_MS;
+        // Latch first in-window sighting per segment; later frames
+        // overwriting last_valid must not erase it. Callers also pass
+        // first-valid timestamps latched at receive time (see cpp), so
+        // a delayed update still sees the true first frame time.
+        uint32_t cand_a = first_a ? first_a : last_valid_a;
+        uint32_t cand_b = first_b ? first_b : last_valid_b;
+        if (first_a_ms_ == 0 && ok_a > base_ok_a_ &&
+            (int32_t) (cand_a - insert_start_ms_) > 0 &&
+            (uint32_t) (cand_a - insert_start_ms_) <= INSERT_WINDOW_MS)
+          first_a_ms_ = cand_a;
+        if (first_b_ms_ == 0 && ok_b > base_ok_b_ &&
+            (int32_t) (cand_b - insert_start_ms_) > 0 &&
+            (uint32_t) (cand_b - insert_start_ms_) <= INSERT_WINDOW_MS)
+          first_b_ms_ = cand_b;
+        bool fresh_a = first_a_ms_ != 0;
+        bool fresh_b = first_b_ms_ != 0;
         if (fresh_a && fresh_b) {
           state_ = InsertState::INSERTED;
           return true;
@@ -97,6 +110,7 @@ class InsertMachine {
   InsertState state_ = InsertState::BYPASS;
   uint32_t insert_start_ms_ = 0;
   uint32_t base_ok_a_ = 0, base_ok_b_ = 0;
+  uint32_t first_a_ms_ = 0, first_b_ms_ = 0;
   const char *fault_reason_ = "";
 };
 

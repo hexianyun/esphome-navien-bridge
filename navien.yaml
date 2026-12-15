@@ -165,7 +165,7 @@ font:
   - file: "gfonts://Noto+Sans+SC@700"
     id: f_state
     size: 19
-    glyphs: "燃烧中待机关"
+    glyphs: "燃烧中待机关未知通信异常"
   - file: "gfonts://Noto+Sans+SC@700"
     id: f_water_label
     size: 19
@@ -248,7 +248,8 @@ display:
       int seg;
       Color sc;
       const char *state_text;
-      if (id(burning_state).state && id(panel_power).state) { seg = 0; sc = orange; state_text = "燃烧中"; }
+      if (!id(panel_power).has_state() || !id(burning_state).has_state()) { seg = 2; sc = gray; state_text = "通信异常"; }
+      else if (id(burning_state).state && id(panel_power).state) { seg = 0; sc = orange; state_text = "燃烧中"; }
       else if (id(panel_power).state) { seg = 1; sc = mint; state_text = "待机"; }
       else { seg = 2; sc = gray; state_text = "关机"; }
       it.print(256, 18, id(f_state), sc, TextAlign::CENTER_RIGHT, state_text);

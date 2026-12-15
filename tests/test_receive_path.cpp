@@ -164,9 +164,9 @@ int main() {
     CHECK(fr.size() == 0, "reset size 0");
     // seed then a full frame still decodes
     fr.seed(200000, false);
-    fr.feed_edge(201000, true);  // idle-high ends, sync low begins
+    fr.feed_edge(203000, true);  // >2ms idle gap ends resync, sync begins
     auto runs = synthesize_frame(0xB13AC);
-    uint32_t t = 201000;
+    uint32_t t = 203000;
     for (size_t i = 0; i < runs.size(); i++) {
       t += runs[i].dur;
       fr.feed_edge(t, (i + 1 < runs.size()) ? runs[i + 1].low : false);
@@ -176,6 +176,44 @@ int main() {
       if (fr.poll(now, out))
         for (auto &f : decode_all(out)) if (f.value == 0xB13AC) got = true;
     CHECK(got, "seeded framer decodes next frame");
+  }
+  {
+    // Window overwrite repro: first frames in-window, later frames and
+    // delayed check after window -> must confirm via latched first times
+    InsertMachine m;
+    m.request_insert(0, 0, 0);
+    m.update(5200, 5093, 5100, 0, 0, 2, 2, 4893, 4900);
+    CHECK(m.state() == InsertState::INSERTED, "latched first frames confirm");
+  }
+  {
+    // Phase scan: seed at every offset inside sync/data of CA3FF and
+    // B13AC; residual frame must never decode. Next full frame must.
+    for (uint32_t frame_v : {0xCA3FFu, 0xB13ACu, 0xBA32Du}) {
+      auto runs = synthesize_frame(frame_v);
+      // build edge list
+      std::vector<std::pair<uint32_t,bool>> edges;
+      uint32_t t = 1000;
+      edges.push_back({1000, true});
+      for (size_t i = 0; i < runs.size(); i++) {
+        t += runs[i].dur;
+        edges.push_back({t, (i + 1 < runs.size()) ? runs[i + 1].low : false});
+      }
+      int leaked = 0;
+      for (uint32_t off = 1; off < 6400; off++) {
+        Framer fr;
+        uint32_t seed_t = 1000 + off;
+        bool lvl = false;
+        for (auto &e : edges) if (e.first <= seed_t) lvl = e.second;
+        fr.seed(seed_t, lvl);
+        for (auto &e : edges) if (e.first > seed_t) fr.feed_edge(e.first, e.second);
+        std::vector<Run> out;
+        for (uint32_t now = t; now < t + 20000; now += 500)
+          if (fr.poll(now, out))
+            for (auto &f : decode_all(out))
+              if (f.value == frame_v && f.ok) leaked++;
+      }
+      CHECK(leaked == 0, "phase scan frame %05X leaked %d", frame_v, leaked);
+    }
   }
   printf("%d/%d passed\n", total - fails, total);
   return fails ? 1 : 0;

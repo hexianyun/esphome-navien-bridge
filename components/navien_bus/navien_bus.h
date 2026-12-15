@@ -99,6 +99,7 @@ class NavienBus : public PollingComponent {
     // stats
     uint32_t last_frame_ms = 0;
     uint32_t last_valid_ms = 0;  // last checksum-ok frame on this segment
+    uint32_t first_fresh_ms = 0;  // first valid frame after insert request
     uint32_t frames_ok = 0;
     uint32_t frames_bad = 0;
     uint32_t bad_streak = 0;
