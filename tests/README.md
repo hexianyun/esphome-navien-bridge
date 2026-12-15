@@ -5,7 +5,7 @@ Build and run from the repository root:
     g++ -std=c++17 -Wall -I components/navien_bus tests/test_protocol.cpp -o /tmp/test_protocol
     /tmp/test_protocol
 
-The tests include the production codec header
+The C++ tests include the production codec header
 (`components/navien_bus/navien_protocol.h`) directly; there is no copied
 decoder.
 
@@ -23,13 +23,47 @@ level 1 = bus high). The test splits trains on >3ms idle and counts
 checksum-valid decoded frames, asserting known frames are present
 (CA3FF/B13AC/BA32D in capture-3; 40-80C sweep frames in capture-124).
 
-Known capture findings (2026-12-15 replay): capture-3 decodes BA32D
-(45C direct encoding); BA396 was not found in capture-3 by this decoder,
-contrary to earlier notes. Aux frames decode as BD301/BF39A/983FF here
-vs BD302/BF39B in earlier manual analysis - last-bit sampling of aux
-frames is marginal and needs investigation before relying on aux-frame
-semantics. Capture replay is offline evidence only, not real-device
-validation.
+## Capture order and checksum residuals
+
+Regenerate a fixture from an original 1 MHz, one-byte sigrok recording
+with D0 on bit zero. Run the Python checks from the repository root
+(Python 3 standard library only).
+
+    python tests/export_sr.py /path/to/2.sr tests/captures/capture-2.runs
+    python tests/test_captures.py -v
+    python -X utf8 tests/check_startup.py
+
+The old 2, 3 and 124 exports matched lexical block order (1, 10, 2...).
+Use numeric suffixes and merge continuous runs across block boundaries.
+Recreate timelines from the new fixtures. Capture 1 adds the standby
+baseline. The exported samples retain short glitches.
+
+The Python test independently locates sync pulses after ignoring spikes
+up to 5 us, pairs starts 6.2 to 7.0 ms apart and samples the original
+levels at bit centers. The C++ replay above uses the production codec
+and its own segmentation, so decoded frame counts can differ.
+Here +1 means (observed checksum minus ordinary checksum) modulo 16
+equals one. D0 alone cannot identify the transmitter.
+
+| Capture | Pairs | First +1 | Second +1 | 983FF | BF39A | AB300 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 20 | 5 | 3 | 1 | 1 | 1 |
+| 2 | 250 | 62 | 36 | 12 | 12 | 12 |
+| 3 | 249 | 63 | 35 | 12 | 11 | 12 |
+| 124 | 653 | 163 | 93 | 31 | 31 | 31 |
+| Total | 1172 | 293 | 167 | 56 | 55 | 56 |
+
+Each recording starts at its own phase. First frames have a +1 residual
+every fourth pair. Among Cmd0 water readings, 68 of 686 (9.91%) have
+this residual. The 25% proportion applies to all first frames.
+Second frames have a +1 residual every seventh pair, cycling through
+983FF, BF39A and AB300 over 21 pairs, including in standby.
+The 45/46 C observations in capture 2 use BA32D/BB32E. The alternate
+BA396/BB397 encodings remain synthetic test cases.
+
+A phase flag is one possible explanation. Its meaning and any requirement
+to reproduce it remain unverified. The production gate still only makes
+an exception for AB300. Never use a +1 residual alone to accept a frame.
 
 ## Production receive-path tests
 `tests/test_receive_path.cpp` drives the production `Framer` and

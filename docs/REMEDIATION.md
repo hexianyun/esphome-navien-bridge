@@ -3,10 +3,12 @@
 ## Solved in software
 - Decoder truncation (CA3FF) and trailing-0 loss: time-grid sampling.
 - B13AC keep-alive misclassified as 67C setpoint: alt encoding restricted
-  to captured BA396/BB397, keep-alive excluded, rewrite uses direct
+  to legacy BA396/BB397, keep-alive excluded, rewrite uses direct
   encoding only.
 - Inserted mode accepted frames without checksum: checksum gate added
-  (AB300 documented exception).
+  (AB300 is the only explicitly accepted exception). See the
+  [capture audit](../tests/README.md#capture-order-and-checksum-residuals)
+  for periodic residuals still rejected by this gate.
 - Single shared health timer: per-segment silence / checksum-streak
   failsafe, TX release before relay drop, fault latch with reason,
   manual retry only.

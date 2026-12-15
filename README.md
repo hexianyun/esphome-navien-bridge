@@ -75,7 +75,7 @@ Reverse engineered from the NR-15S bus (Navien Ace 30K, main board GBC100B):
 | Sync | ≈1000 µs low + ≈1000 µs high |
 | Data | 20 bits, ≈219.5 µs/bit, MSB first, **low = 1** |
 | Layout | `[Cmd 4 bit][Checksum 4 bit][fixed 0x3][Data 8 bit]` |
-| Checksum | `(Cmd + (Data>>4) + (Data&0xF)) & 0xF` (known exception: `AB300`) |
+| Checksum | `(Cmd + (Data>>4) + (Data&0xF)) & 0xF` ([periodic +1 observations](tests/README.md#capture-order-and-checksum-residuals)) |
 | Cmd `0x0` (board → thermostat) | `Data` = current water temperature in °C |
 | `B13AC` | thermostat keep-alive while ON |
 | `CA3FF` | thermostat OFF frame |
@@ -85,7 +85,7 @@ Setpoint frames (thermostat → board), `B[checksum]3[temp in hex]`:
 | °C | Frame | °C | Frame |
 |---|---|---|---|
 | 40 | `B5328` | 65 | `B0341` |
-| 45 | `BA32D` (alt. encoding `BA396` also seen) | 70 | `B5346` |
+| 45 | `BA32D` | 70 | `B5346` |
 | 50 | `B0332` | 75 | `BA34B` |
 | 55 | `B5337` | 80 | `B0350` |
 | 60 | `BA33C` | | |
