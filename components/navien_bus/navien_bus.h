@@ -94,6 +94,7 @@ class NavienBus : public PollingComponent {
     size_t tx_idx = 0;
     std::atomic<bool> tx_active{false};
     std::atomic<uint32_t> tx_gen{0};
+    portMUX_TYPE tx_mux = portMUX_INITIALIZER_UNLOCKED;
     esp_timer_handle_t tx_timer = nullptr;
     // stats
     uint32_t last_frame_ms = 0;

@@ -145,6 +145,38 @@ int main() {
     InsertMachine m;
     CHECK(m.state() == InsertState::BYPASS && !m.relays_on(), "restart starts bypass");
   }
+  {
+    // Delayed check: both frames arrived in-window, update runs at 6s
+    InsertMachine m;
+    m.request_insert(0, 0, 0);
+    m.update(6000, 1000, 4900, 0, 0, 1, 1);
+    CHECK(m.state() == InsertState::INSERTED, "in-window frames, delayed check");
+  }
+  {
+    // Framer reset clears all history; residual pre-reset frame cannot emit
+    Framer fr;
+    fr.feed_edge(0, false);
+    fr.feed_edge(1000, true);
+    fr.feed_edge(2000, false);
+    fr.reset();
+    std::vector<Run> out;
+    CHECK(!fr.poll(100000, out), "reset framer emits nothing");
+    CHECK(fr.size() == 0, "reset size 0");
+    // seed then a full frame still decodes
+    fr.seed(200000, false);
+    fr.feed_edge(201000, true);  // idle-high ends, sync low begins
+    auto runs = synthesize_frame(0xB13AC);
+    uint32_t t = 201000;
+    for (size_t i = 0; i < runs.size(); i++) {
+      t += runs[i].dur;
+      fr.feed_edge(t, (i + 1 < runs.size()) ? runs[i + 1].low : false);
+    }
+    bool got = false;
+    for (uint32_t now = t; now < t + 20000; now += 1000)
+      if (fr.poll(now, out))
+        for (auto &f : decode_all(out)) if (f.value == 0xB13AC) got = true;
+    CHECK(got, "seeded framer decodes next frame");
+  }
   printf("%d/%d passed\n", total - fails, total);
   return fails ? 1 : 0;
 }

@@ -49,18 +49,24 @@ class InsertMachine {
       case InsertState::INSERTING: {
         // Window expiry is judged FIRST: frames arriving after the
         // window never confirm insertion, however fresh they look.
+        // Freshness is judged by the frames' own timestamps against the
+        // window, not by when update() happens to run: a delayed check
+        // (loop block) must not reject frames that arrived in-window,
+        // and frames after the window never confirm.
         bool fresh_a = ok_a > base_ok_a_ &&
-                       (int32_t) (last_valid_a - insert_start_ms_) > 0;
+                       (int32_t) (last_valid_a - insert_start_ms_) > 0 &&
+                       (uint32_t) (last_valid_a - insert_start_ms_) <= INSERT_WINDOW_MS;
         bool fresh_b = ok_b > base_ok_b_ &&
-                       (int32_t) (last_valid_b - insert_start_ms_) > 0;
+                       (int32_t) (last_valid_b - insert_start_ms_) > 0 &&
+                       (uint32_t) (last_valid_b - insert_start_ms_) <= INSERT_WINDOW_MS;
+        if (fresh_a && fresh_b) {
+          state_ = InsertState::INSERTED;
+          return true;
+        }
         if ((uint32_t) (now_ms - insert_start_ms_) > INSERT_WINDOW_MS) {
           state_ = InsertState::FAULT;
           fault_reason_ = !fresh_a ? "insert: board segment no fresh frame"
                                    : "insert: thermostat segment no fresh frame";
-          return true;
-        }
-        if (fresh_a && fresh_b) {
-          state_ = InsertState::INSERTED;
           return true;
         }
         return false;

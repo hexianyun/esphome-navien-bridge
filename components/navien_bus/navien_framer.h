@@ -65,6 +65,18 @@ class Framer {
     runs_.clear();
     have_sync_ = false;
     overflow_ = false;
+    started_ = false;
+    cur_pin_high_ = false;
+    cur_run_start_ = 0;
+    last_sync_start_ = 0;
+  }
+  // Re-seed after reset with the current pin level so the next edge
+  // closes a run of known level/duration instead of resurrecting state.
+  void seed(uint32_t t_us, bool pin_high) {
+    reset();
+    started_ = true;
+    cur_pin_high_ = pin_high;
+    cur_run_start_ = t_us;
   }
   size_t size() const { return runs_.size(); }
 

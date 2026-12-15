@@ -264,10 +264,12 @@ void NavienBus::stop_tx_() {
     Channel &c = ch_[ci];
     if (c.tx_timer != nullptr)
       esp_timer_stop(c.tx_timer);
+    portENTER_CRITICAL(&c.tx_mux);
     c.tx_gen++;  // invalidate any callback already running
     c.tx_active = false;
     c.tx_idx = c.tx_runs.size();
-    gpio_set_level(c.tx_gpio, 0);  // release bus; stale callbacks see tx_active=false
+    gpio_set_level(c.tx_gpio, 0);  // release bus inside the same critical section
+    portEXIT_CRITICAL(&c.tx_mux);
   }
 }
 
@@ -301,7 +303,14 @@ bool NavienBus::tx_step_(int ci) {
     return true;
   }
   const Run &r = c.tx_runs[c.tx_idx++];
+  portENTER_CRITICAL(&c.tx_mux);
+  if (!c.tx_active || c.tx_gen.load() != gen) {
+    gpio_set_level(c.tx_gpio, 0);
+    portEXIT_CRITICAL(&c.tx_mux);
+    return false;
+  }
   gpio_set_level(c.tx_gpio, r.low ? 1 : 0);  // LED on = pull bus low
+  portEXIT_CRITICAL(&c.tx_mux);
   if (esp_timer_start_once(c.tx_timer, r.dur > 40 ? r.dur : 40) != ESP_OK ||
       c.tx_gen.load() != gen) {
     gpio_set_level(c.tx_gpio, 0);
@@ -318,7 +327,9 @@ void NavienBus::set_inserted_request(bool ins) {
   if (ins) {
     for (int ci = 0; ci < 2; ci++) {
       ch_[ci].edge_tail = ch_[ci].edge_head.load();
-      ch_[ci].framer.reset();
+      ch_[ci].framer.seed((uint32_t) esp_timer_get_time(),
+                          gpio_get_level(ch_[ci].rx_gpio) != 0);
+      ch_[ci].sample_lvl = (uint8_t) gpio_get_level(ch_[ci].rx_gpio);
     }
     machine_.request_insert(millis(), ch_[0].frames_ok, ch_[1].frames_ok);
   }
@@ -381,8 +392,10 @@ void NavienBus::update() {
   // --- stale expiry, per quantity ---
   if (last_water_ms_ != 0 && (now - last_water_ms_) > 10000)
     water_temp_ = NAN;
-  if (last_panel_frame_ms_ != 0 && (now - last_panel_frame_ms_) > 10000)
-    panel_on_ = false;  // binary sensor has no unknown; expire to OFF
+  bool panel_stale = last_panel_frame_ms_ == 0 ||
+                     (now - last_panel_frame_ms_) > 10000;
+  bool burning_stale = last_burning_ms_ == 0 ||
+                       (now - last_burning_ms_) > 10000;
   if (last_setpoint_ms_ != 0 && (now - last_setpoint_ms_) > 10000)
     effective_setpoint_ = NAN;
   if (last_burning_ms_ != 0 && (now - last_burning_ms_) > 10000)
@@ -392,11 +405,19 @@ void NavienBus::update() {
     water_sensor_->publish_state(water_temp_);
   if (setpoint_sensor_ != nullptr)
     setpoint_sensor_->publish_state(effective_setpoint_);
-  if (power_binary_ != nullptr)
-    power_binary_->publish_state(panel_on_);
+  if (power_binary_ != nullptr) {
+    if (panel_stale)
+      power_binary_->invalidate_state();  // HA shows Unknown, not stale OFF
+    else
+      power_binary_->publish_state(panel_on_);
+  }
   burning_ = burning_score_ >= 6;
-  if (burning_binary_ != nullptr)
-    burning_binary_->publish_state(burning_);
+  if (burning_binary_ != nullptr) {
+    if (burning_stale)
+      burning_binary_->invalidate_state();
+    else
+      burning_binary_->publish_state(burning_);
+  }
 }
 
 // ---------------------------------------------------------------------------
