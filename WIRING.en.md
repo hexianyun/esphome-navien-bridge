@@ -89,7 +89,7 @@ cannot feed a Wi-Fi board — forbidden).
    match.
 4. **Remote off / setpoint**: on the bench, turn "remote power allowed" off —
    the module should continuously send `CA3FF`. Enable "setpoint override"
-   at 60 °C — the forwarded setpoint frame must be `B0341` (60 °C) with a
+   at 60 °C — the forwarded setpoint frame must be `BA33C` (60 °C) with a
    correct checksum.
 5. **Fail-safe**: with the module working, pull its 5 V — the relays must
    release immediately, thermostat and boiler must be directly connected

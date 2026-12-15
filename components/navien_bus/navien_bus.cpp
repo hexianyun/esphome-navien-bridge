@@ -14,111 +14,6 @@ static gpio_num_t pin_num(GPIOPin *p) {
   return static_cast<esp32::ESP32InternalGPIOPin *>(p)->get_pin_num();
 }
 
-uint8_t frame_checksum(uint8_t cmd, uint8_t data) {
-  return (uint8_t) ((cmd + (data >> 4) + (data & 0xF)) & 0xF);
-}
-
-uint32_t make_setpoint_frame(int temp_c, bool alt_encoding) {
-  uint8_t data = (uint8_t) (alt_encoding ? temp_c + 105 : temp_c);
-  uint8_t chk = frame_checksum(0xB, data);
-  return (0xBu << 16) | ((uint32_t) chk << 12) | (0x3u << 8) | data;
-}
-
-// Run-length decode starting at runs[start] (must be the sync-low run).
-// Returns true and fills `out` when a full 20-bit frame was decoded.
-static bool decode_at(const std::vector<Run> &runs, size_t start, DecodedFrame &out) {
-  if (start + 1 >= runs.size())
-    return false;
-  if (!runs[start].low || runs[start].dur < 500 || runs[start].dur > 1600)
-    return false;
-  if (runs[start + 1].low)
-    return false;
-  std::vector<int> bits;
-  int k = (int) std::lround(((float) runs[start + 1].dur - (float) SYNC_US) / BIT_US);
-  if (k < 0)
-    k = 0;
-  for (int i = 0; i < k && i < 20; i++)
-    bits.push_back(0);
-  size_t j = start + 2;
-  while (bits.size() < 20 && j < runs.size()) {
-    const Run &r = runs[j];
-    if (r.dur > 1500)
-      break;  // idle gap: frame over
-    int n = (int) std::lround((float) r.dur / BIT_US);
-    if (n < 1)
-      n = 1;
-    for (int i = 0; i < n && bits.size() < 20; i++)
-      bits.push_back(r.low ? 1 : 0);
-    j++;
-  }
-  if (bits.size() < 20)
-    return false;
-  uint32_t v = 0;
-  for (int i = 0; i < 20; i++)
-    v = (v << 1) | (uint32_t) bits[i];
-  out.value = v;
-  out.cmd = (v >> 16) & 0xF;
-  out.data = v & 0xFF;
-  uint8_t chk = (v >> 12) & 0xF;
-  uint8_t fixed = (v >> 8) & 0xF;
-  out.ok = (fixed == 0x3);
-  out.checksum_ok = (frame_checksum(out.cmd, out.data) == chk);
-  out.is_setpoint = false;
-  out.setpoint_temp = -1;
-  out.alt_encoding = false;
-  if (out.ok && out.cmd == 0xB) {
-    if (out.data >= 30 && out.data <= 85) {
-      out.is_setpoint = true;
-      out.setpoint_temp = out.data;
-    } else if (out.data >= 140 && out.data <= 190) {
-      out.is_setpoint = true;
-      out.setpoint_temp = out.data - 105;
-      out.alt_encoding = true;
-    }
-  }
-  return true;
-}
-
-DecodedFrame decode_burst(const std::vector<Run> &runs) {
-  DecodedFrame f;
-  for (size_t i = 0; i + 1 < runs.size(); i++) {
-    if (decode_at(runs, i, f))
-      return f;
-  }
-  return f;
-}
-
-// All frames in a train (used for monitoring while in bypass, where the
-// thermostat-side receiver hears board and thermostat frames back to back).
-static std::vector<DecodedFrame> decode_all(const std::vector<Run> &runs) {
-  std::vector<DecodedFrame> out;
-  for (size_t i = 0; i + 1 < runs.size(); i++) {
-    DecodedFrame f;
-    if (decode_at(runs, i, f))
-      out.push_back(f);
-  }
-  return out;
-}
-
-std::vector<Run> synthesize_frame(uint32_t value20) {
-  std::vector<Run> runs;
-  auto push = [&runs](bool low, uint32_t dur) {
-    if (!runs.empty() && runs.back().low == low)
-      runs.back().dur += dur;
-    else
-      runs.push_back({low, dur});
-  };
-  push(true, SYNC_US);
-  push(false, SYNC_US);
-  for (int i = 0; i < 20; i++) {
-    int bit = (value20 >> (19 - i)) & 1;
-    uint32_t t0 = (uint32_t) std::lround(i * BIT_US);
-    uint32_t t1 = (uint32_t) std::lround((i + 1) * BIT_US);
-    push(bit == 1, t1 - t0);
-  }
-  return runs;
-}
-
 // ---------------------------------------------------------------------------
 // ISR plumbing: one context per channel, shared by GPIO ISR and TX timer.
 struct IsrCtx {
@@ -278,18 +173,24 @@ void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
         if (dbg)
           ESP_LOGI(TAG, "DBG frame %05X cmd=%X data=%u ok=%d chk=%d", (unsigned) f.value,
                    (unsigned) f.cmd, (unsigned) f.data, (int) f.ok, (int) f.checksum_ok);
-        if (f.ok && (f.checksum_ok || f.value == 0xAB300))
+        if (f.ok && (f.checksum_ok || f.value == 0xAB300)) {
+          c.last_valid_ms = millis();
+          c.bad_streak = 0;
           note_traffic_(f);
+        }
       }
     }
     return;
   }
   DecodedFrame f = decode_burst(train);
-  if (!f.ok) {
+  if (!f.ok || !(f.checksum_ok || f.value == 0xAB300)) {
     c.frames_bad++;
-    return;
+    c.bad_streak++;
+    return;  // bad frames never refresh health or control state
   }
   c.frames_ok++;
+  c.bad_streak = 0;
+  c.last_valid_ms = millis();
   note_traffic_(f);
   on_frame_(ci, train, f);
 }
@@ -334,7 +235,7 @@ void NavienBus::on_frame_(int from_ch, const std::vector<Run> &runs, const Decod
   }
   if (override_enabled_ && f.is_setpoint && f.checksum_ok) {
     int t = (int) std::lround(override_temp_);
-    tx_start_(to_ch, synthesize_frame(make_setpoint_frame(t, f.alt_encoding)));
+    tx_start_(to_ch, synthesize_frame(make_setpoint_frame(t)));
     effective_setpoint_ = (float) t;
     return;
   }
@@ -346,8 +247,13 @@ void NavienBus::on_frame_(int from_ch, const std::vector<Run> &runs, const Decod
 // a hung CPU can never hold the bus down, and GPIO reset releases the bus.
 void NavienBus::tx_start_(int ci, const std::vector<Run> &runs) {
   Channel &c = ch_[ci];
-  if (c.tx_active || runs.empty())
+  if (runs.empty())
     return;
+  if (c.tx_active) {
+    c.tx_dropped++;
+    ESP_LOGW(TAG, "TX ch%d busy, frame dropped (total %u)", ci, (unsigned) c.tx_dropped);
+    return;
+  }
   c.tx_runs.clear();
   for (auto &r : runs) {
     if (!c.tx_runs.empty() && c.tx_runs.back().low == r.low)
@@ -422,8 +328,11 @@ void NavienBus::loop() {
     // If the line has been idle-high for >4ms, any collected runs form a
     // complete train (longest intra-frame run is ~3.2ms). Flush it so frames
     // are forwarded within a few ms instead of waiting for the next burst.
-    if (!c.runs.empty() && !c.cur_pin_high && (uint32_t) (now_us - c.cur_run_start) > 4000) {
+    if (!c.runs.empty() && !c.cur_pin_high && (uint32_t) (now_us - c.cur_run_start) > 1600) {
       std::vector<Run> train = c.runs;
+      // Close the trailing idle-high run so a final 0 bit merged into idle
+      // is present in the train (decoder also treats beyond-end as idle).
+      train.push_back({false, (uint32_t) (now_us - c.cur_run_start)});
       c.runs.clear();
       emit_frame_(ci, train);
     }
@@ -437,9 +346,9 @@ void NavienBus::update() {
     last_stat_ms = now;
     for (int ci = 0; ci < 2; ci++) {
       Channel &c = ch_[ci];
-      ESP_LOGI(TAG, "STAT ch%d gpio=%d lvl=%d edges=%u runs=%u pin_high=%d ok=%u bad=%u inserted=%d", ci, (int) c.rx_gpio, (int) gpio_get_level(c.rx_gpio),
+      ESP_LOGI(TAG, "STAT ch%d gpio=%d lvl=%d edges=%u runs=%u pin_high=%d ok=%u bad=%u txdrop=%u inserted=%d fault=%s", ci, (int) c.rx_gpio, (int) gpio_get_level(c.rx_gpio),
                (unsigned) c.edge_total, (unsigned) c.runs.size(), (int) c.cur_pin_high,
-               (unsigned) c.frames_ok, (unsigned) c.frames_bad, (int) inserted_);
+               (unsigned) c.frames_ok, (unsigned) c.frames_bad, (unsigned) c.tx_dropped, (int) inserted_, fault_reason_);
     }
   }
   // --- health / insertion management ---
@@ -454,10 +363,23 @@ void NavienBus::update() {
 
   if (!inserted_ && insert_requested_ && healthy && !fault_latched_)
     set_relays_(true);
-  if (inserted_ && last_any_frame_ms_ != 0 && (now - last_any_frame_ms_) > 10000) {
-    ESP_LOGW(TAG, "bus traffic lost while inserted -> dropping to bypass");
-    set_relays_(false);
-    fault_latched_ = true;
+  if (inserted_) {
+    const char *fault = nullptr;
+    for (int ci = 0; ci < 2; ci++) {
+      Channel &c = ch_[ci];
+      if (c.last_valid_ms == 0 || (now - c.last_valid_ms) > 10000)
+        fault = ci == 0 ? "board segment silent" : "thermostat segment silent";
+      if (c.bad_streak >= 25)
+        fault = ci == 0 ? "board segment checksum errors" : "thermostat segment checksum errors";
+    }
+    if (fault != nullptr) {
+      ESP_LOGW(TAG, "%s while inserted -> dropping to bypass", fault);
+      for (int ci = 0; ci < 2; ci++)
+        gpio_set_level(ch_[ci].tx_gpio, 0);  // release TX before relays drop
+      set_relays_(false);
+      fault_latched_ = true;
+      fault_reason_ = fault;
+    }
   }
 
   // --- stale expiry: do not leave old temperatures standing in HA ---
@@ -473,6 +395,8 @@ void NavienBus::update() {
     setpoint_sensor_->publish_state(effective_setpoint_);
   if (power_binary_ != nullptr)
     power_binary_->publish_state(panel_on_);
+  if (last_board_frame_ms_ != 0 && (now - last_board_frame_ms_) > 10000)
+    burning_score_ = 0;
   burning_ = burning_score_ >= 6;
   if (burning_binary_ != nullptr)
     burning_binary_->publish_state(burning_);

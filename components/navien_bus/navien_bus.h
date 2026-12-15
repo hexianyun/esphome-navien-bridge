@@ -34,34 +34,10 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include "navien_protocol.h"
 
 namespace esphome {
 namespace navien_bus {
-
-static const float BIT_US = 219.5f;
-static const uint32_t SYNC_US = 1000;
-static const uint32_t FRAME_VALUE_OFF = 0xCA3FF;
-
-struct Run {
-  bool low;       // bus level: true = pulled low (bit value 1)
-  uint32_t dur;   // microseconds
-};
-
-struct DecodedFrame {
-  bool ok = false;          // fixed nibble == 0x3
-  bool checksum_ok = false;
-  uint32_t value = 0;       // 20-bit frame value
-  uint8_t cmd = 0;
-  uint8_t data = 0;
-  bool is_setpoint = false; // Cmd=B and Data looks like a setpoint
-  int setpoint_temp = -1;   // decoded setpoint in degC
-  bool alt_encoding = false; // Data = temp + 105 style
-};
-
-DecodedFrame decode_burst(const std::vector<Run> &runs);
-std::vector<Run> synthesize_frame(uint32_t value20);
-uint32_t make_setpoint_frame(int temp_c, bool alt_encoding);
-uint8_t frame_checksum(uint8_t cmd, uint8_t data);
 
 class NavienBus : public PollingComponent {
  public:
@@ -88,7 +64,7 @@ class NavienBus : public PollingComponent {
   // control API (called by switch / number platforms)
   void set_override_enabled(bool en) { override_enabled_ = en; }
   bool get_override_enabled() const { return override_enabled_; }
-  void set_override_temp(float t) { override_temp_ = t; }
+  void set_override_temp(float t) { override_temp_ = t < 40.0f ? 40.0f : (t > 80.0f ? 80.0f : t); }
   float get_override_temp() const { return override_temp_; }
   void set_remote_power(bool on);
   bool get_remote_power() const { return remote_power_; }
@@ -120,8 +96,11 @@ class NavienBus : public PollingComponent {
     esp_timer_handle_t tx_timer = nullptr;
     // stats
     uint32_t last_frame_ms = 0;
+    uint32_t last_valid_ms = 0;  // last checksum-ok frame on this segment
     uint32_t frames_ok = 0;
     uint32_t frames_bad = 0;
+    uint32_t bad_streak = 0;
+    uint32_t tx_dropped = 0;
   };
   std::array<Channel, 2> ch_;  // 0 = A (boiler side), 1 = B (thermostat side)
 
@@ -139,6 +118,7 @@ class NavienBus : public PollingComponent {
   bool inserted_{false};
   bool insert_requested_{false};
   bool fault_latched_{false};
+  const char *fault_reason_{""};
   bool override_enabled_{false};
   float override_temp_{45.0f};
   bool remote_power_{true};

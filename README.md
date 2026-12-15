@@ -165,3 +165,22 @@ release, bump `project.version` in `navien.yaml`, build, refresh the
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Security notes (v1.4.0-dev)
+
+The published firmware and this repository contain no private keys.
+Per-device credentials must be provisioned locally and never committed:
+
+- ESPHome API: enable `api: encryption: key:` with a per-device key in a
+  local `secrets.yaml` (excluded from git) for self-built firmware.
+- OTA: set `ota: password:` from the same local secrets file.
+- Web server: set `web_server: auth: username/password:`; do not expose
+  the device page through a tunnel without authentication — it can upload
+  firmware and operate switches.
+- Provisioning hotspot: set `wifi: ap: password:` for a per-device AP
+  password; the open hotspot is only acceptable for first setup at home.
+
+Trade-off: prebuilt release binaries cannot embed per-device secrets, so
+authenticated builds are necessarily self-built from this source with a
+local secrets file. The manifest/OTA update path stays as-is for the
+public build.

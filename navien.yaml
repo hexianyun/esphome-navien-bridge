@@ -7,7 +7,7 @@ esphome:
   friendly_name: 壁挂炉桥接模块
   project:
     name: "hexianyun.esphome-navien-bridge"
-    version: "1.3.14"
+    version: "1.4.0-dev"
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -138,13 +138,13 @@ switch:
     kind: remote_power
     id: remote_power_sw
     name: "远程开机允许 RemotePower"
-    restore_mode: RESTORE_DEFAULT_OFF
+    restore_mode: RESTORE_DEFAULT_ON
   - platform: navien_bus
     navien_bus_id: navien
     kind: inserted
     id: inserted_sw
     name: "模块介入 Insert"
-    restore_mode: RESTORE_DEFAULT_ON
+    restore_mode: RESTORE_DEFAULT_OFF
 
 number:
   - platform: navien_bus
