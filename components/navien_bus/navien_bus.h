@@ -139,7 +139,7 @@ class NavienBus : public PollingComponent {
   static void IRAM_ATTR isr_(void *arg);
   static void sample_cb_(void *arg);
   esp_timer_handle_t sample_timer_ = nullptr;
-  void emit_frame_(int c, const std::vector<Run> &burst_runs);
+  void emit_frame_(int c, const std::vector<Run> &burst_runs, uint32_t rx_time_ms);
   void on_frame_(int from_ch, const std::vector<Run> &runs, const DecodedFrame &f);
   bool tx_start_(int c, const std::vector<Run> &runs);
   void stop_tx_();

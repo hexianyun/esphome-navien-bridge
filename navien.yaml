@@ -4,6 +4,10 @@
 
 esphome:
   name: navien-bridge
+  build_flags:
+    - -Wall
+    - -Wextra
+    - -Werror=misleading-indentation
   friendly_name: 壁挂炉桥接模块
   project:
     name: "hexianyun.esphome-navien-bridge"

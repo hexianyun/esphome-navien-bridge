@@ -61,6 +61,7 @@ class Framer {
   }
 
   bool overflowed() const { return overflow_; }
+  uint32_t last_edge_us() const { return cur_run_start_; }
   void reset() {
     runs_.clear();
     have_sync_ = false;

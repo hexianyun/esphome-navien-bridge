@@ -4,9 +4,15 @@ Non-essential software feature work is frozen after this round. The
 three blocking hardware questions, in order:
 
 ## 1. PC817 receiver threshold
-- Measure bus low-level voltage (scope: probe wire1, ground clip wire2
-  only, 5V/div, falling trigger ~15V, 1ms/div). Record idle voltage,
-  low level, rise/fall times.
+- Measure bus low-level voltage. SAFETY FIRST: do not clip an
+  earth-referenced bench oscilloscope ground to bus wire2 until the
+  bus-to-earth relationship and the instrument's input isolation are
+  confirmed; the bus may not be earth-referenced and the scope ground
+  could short it through mains earth. Use a differential probe, an
+  isolated/battery scope, or measure through the existing divider with
+  a verified reference. Only after that confirmation: probe wire1,
+  reference wire2, 5V/div, falling trigger ~15V, 1ms/div. Record idle
+  voltage, low level, rise/fall times.
 - Choose zener + series resistor per measured low level (table in chat
   history / REMEDIATION.md); modify both RX optocouplers (#1, #3).
 - Verify: reconnect NC, STAT edges increment, DBG frames decode,

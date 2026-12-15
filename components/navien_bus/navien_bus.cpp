@@ -113,11 +113,12 @@ void NavienBus::setup() {
   esp_timer_create(&sargs, &sample_timer_);
   esp_timer_start_periodic(sample_timer_, 25);
 
-  if (auto_insert_)
+  if (auto_insert_) {
     ch_[0].first_fresh_ms = 0;
     ch_[1].first_fresh_ms = 0;
     machine_.request_insert((uint32_t) (esp_timer_get_time() / 1000),
                             ch_[0].frames_ok, ch_[1].frames_ok);
+  }
   apply_machine_();
   ESP_LOGI(TAG, "setup done, auto_insert=%s", YESNO(auto_insert_));
 }
@@ -131,7 +132,7 @@ void NavienBus::dump_config() {
 // ---------------------------------------------------------------------------
 // RX: edges -> runs -> trains -> frames.
 // Pin level semantics: pin HIGH = bus LOW (PC817 receiver inverts).
-void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
+void NavienBus::emit_frame_(int ci, const std::vector<Run> &train, uint32_t rx_time_ms) {
   Channel &c = ch_[ci];
   c.last_frame_ms = millis();
   if (!machine_.relays_on()) {
@@ -156,7 +157,7 @@ void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
           ESP_LOGI(TAG, "DBG frame %05X cmd=%X data=%u ok=%d chk=%d", (unsigned) f.value,
                    (unsigned) f.cmd, (unsigned) f.data, (int) f.ok, (int) f.checksum_ok);
         if (f.ok && (f.checksum_ok || f.value == 0xAB300)) {
-          c.last_valid_ms = (uint32_t) (esp_timer_get_time() / 1000);
+          c.last_valid_ms = rx_time_ms;
           c.bad_streak = 0;
           note_traffic_(f);
         }
@@ -172,7 +173,7 @@ void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
   }
   c.frames_ok++;
   c.bad_streak = 0;
-  c.last_valid_ms = (uint32_t) (esp_timer_get_time() / 1000);
+  c.last_valid_ms = rx_time_ms;
   if (machine_.state() == InsertState::INSERTING && c.first_fresh_ms == 0)
     c.first_fresh_ms = c.last_valid_ms;
   note_traffic_(f);
@@ -298,22 +299,20 @@ void NavienBus::tx_cb_(void *arg) {
 
 bool NavienBus::tx_step_(int ci) {
   Channel &c = ch_[ci];
-  uint32_t gen = c.tx_gen.load();
+  Run r;
+  uint32_t gen;
+  portENTER_CRITICAL(&c.tx_mux);
+  gen = c.tx_gen.load();
   if (!c.tx_active) {
     gpio_set_level(c.tx_gpio, 0);
+    portEXIT_CRITICAL(&c.tx_mux);
     return false;
   }
   if (c.tx_idx >= c.tx_runs.size()) {
     gpio_set_level(c.tx_gpio, 0);
     c.tx_active = false;
-    return true;
-  }
-  Run r;
-  portENTER_CRITICAL(&c.tx_mux);
-  if (!c.tx_active || c.tx_gen.load() != gen || c.tx_idx >= c.tx_runs.size()) {
-    gpio_set_level(c.tx_gpio, 0);
     portEXIT_CRITICAL(&c.tx_mux);
-    return false;
+    return true;
   }
   r = c.tx_runs[c.tx_idx++];  // copy by value inside the lock
   gpio_set_level(c.tx_gpio, r.low ? 1 : 0);  // LED on = pull bus low
@@ -376,7 +375,7 @@ void NavienBus::loop() {
     uint32_t now_us = (uint32_t) esp_timer_get_time();
     std::vector<Run> train;
     if (c.framer.poll(now_us, train) && train.size() > 2)
-      emit_frame_(ci, train);
+      emit_frame_(ci, train, c.framer.last_edge_us() / 1000);
   }
 }
 
