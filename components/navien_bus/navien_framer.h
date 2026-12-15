@@ -40,7 +40,14 @@ class Framer {
   bool poll(uint32_t now_us, std::vector<Run> &out) {
     if (runs_.empty() || cur_pin_high_)
       return false;  // nothing collected, or line currently pulled low
+    // Timestamp consistency: a poll time earlier than the last edge
+    // (sampler wrote a newer edge after the caller snapshot) must never
+    // produce a huge unsigned idle and emit an incomplete frame.
+    if ((int32_t) (now_us - cur_run_start_) < 0)
+      return false;
     uint32_t idle = now_us - cur_run_start_;
+    if (idle > 60000000u)
+      return false;  // implausible; wait for consistent snapshot
     bool frame_window_done =
         have_sync_ && (uint32_t) (now_us - last_sync_start_) >= 6600;
     if (!frame_window_done && idle <= 3000)
@@ -54,6 +61,11 @@ class Framer {
   }
 
   bool overflowed() const { return overflow_; }
+  void reset() {
+    runs_.clear();
+    have_sync_ = false;
+    overflow_ = false;
+  }
   size_t size() const { return runs_.size(); }
 
  private:

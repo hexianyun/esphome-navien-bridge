@@ -132,7 +132,7 @@ switch:
     kind: override
     id: remote_override_sw
     name: "远程改温 Override"
-    restore_mode: RESTORE_DEFAULT_OFF
+    restore_mode: ALWAYS_OFF
   - platform: navien_bus
     navien_bus_id: navien
     kind: remote_power
@@ -144,7 +144,7 @@ switch:
     kind: inserted
     id: inserted_sw
     name: "模块介入 Insert"
-    restore_mode: RESTORE_DEFAULT_OFF
+    restore_mode: ALWAYS_OFF
 
 number:
   - platform: navien_bus

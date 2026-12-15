@@ -29,7 +29,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_TX_B_PIN): pins.gpio_output_pin_schema,
         cv.Required(CONF_RELAY1_PIN): pins.gpio_output_pin_schema,
         cv.Required(CONF_RELAY2_PIN): pins.gpio_output_pin_schema,
-        cv.Optional(CONF_AUTO_INSERT, default=True): cv.boolean,
+        cv.Optional(CONF_AUTO_INSERT, default=False): cv.boolean,
     }
 ).extend(cv.polling_component_schema("1s"))
 

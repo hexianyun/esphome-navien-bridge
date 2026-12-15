@@ -82,3 +82,15 @@ operation.
 Design proposal only, not a build instruction. No values are final
 until the measurements above are taken. Hardware change required;
 cannot be fixed in software.
+
+## Relay contact reality vs GPIO command
+GPIO state is a command, not proof of contact state: mechanical transfer
+takes ~5-15ms, contacts bounce for ms, and a welded/stuck contact can
+leave a segment connected (or disconnected) contrary to command. The
+feed interlock must therefore not rely on GPIO alone: sequence with
+delays exceeding worst-case transfer+bounce, keep the series diode as a
+passive barrier, and treat contact welding as a credible fault (feed
+could parallel the board supply, or thermostat could lose power while
+firmware believes it is inserted). Detection options (B-segment voltage
+sensing via isolated divider/ADC) are TBD. This remains a draft for
+bench validation, not a construction plan.

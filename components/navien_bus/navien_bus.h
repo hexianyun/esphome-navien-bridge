@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include <atomic>
 #include "navien_protocol.h"
 #include "navien_framer.h"
 #include "navien_state.h"
@@ -82,15 +83,17 @@ class NavienBus : public PollingComponent {
     static const int EDGE_N = 2048;
     std::array<uint32_t, EDGE_N> edge_t{};
     std::array<uint8_t, EDGE_N> edge_lvl{};  // pin level after the edge
-    volatile uint32_t edge_head = 0;         // written by ISR
-    volatile uint32_t edge_total = 0;
+    std::atomic<uint32_t> edge_head{0};         // written by ISR
+    std::atomic<uint32_t> edge_total{0};
+    std::atomic<uint32_t> edge_overflow{0};
     uint8_t sample_lvl = 0;
-    uint32_t edge_tail = 0;                  // read by loop
+    std::atomic<uint32_t> edge_tail{0};                  // read by loop
     Framer framer;
     // TX
     std::vector<Run> tx_runs;
     size_t tx_idx = 0;
-    bool tx_active = false;
+    std::atomic<bool> tx_active{false};
+    std::atomic<uint32_t> tx_gen{0};
     esp_timer_handle_t tx_timer = nullptr;
     // stats
     uint32_t last_frame_ms = 0;
@@ -125,6 +128,7 @@ class NavienBus : public PollingComponent {
   bool burning_{false};
   int burning_score_{0};
   uint32_t last_board_frame_ms_{0};
+  uint32_t last_water_ms_{0};
   uint32_t last_panel_frame_ms_{0};
   uint32_t last_setpoint_ms_{0};
   uint32_t last_burning_ms_{0};
@@ -139,7 +143,7 @@ class NavienBus : public PollingComponent {
   void stop_tx_();
   void apply_machine_();
   static void tx_cb_(void *arg);
-  void tx_step_(int c);
+  bool tx_step_(int c);
   void note_traffic_(const DecodedFrame &f);
 };
 

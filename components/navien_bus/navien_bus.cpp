@@ -51,8 +51,10 @@ void NavienBus::sample_cb_(void *arg) {
       c.sample_lvl = lvl;
       uint32_t head = c.edge_head;
       uint32_t next = (head + 1) % Channel::EDGE_N;
-      if (next == c.edge_tail)
+      if (next == c.edge_tail) {
+        c.edge_overflow++;
         continue;
+      }
       c.edge_t[head] = t;
       c.edge_lvl[head] = lvl;
       c.edge_head = next;
@@ -112,7 +114,7 @@ void NavienBus::setup() {
   esp_timer_start_periodic(sample_timer_, 25);
 
   if (auto_insert_)
-    machine_.request_insert(millis());
+    machine_.request_insert(millis(), ch_[0].frames_ok, ch_[1].frames_ok);
   apply_machine_();
   ESP_LOGI(TAG, "setup done, auto_insert=%s", YESNO(auto_insert_));
 }
@@ -177,6 +179,7 @@ void NavienBus::note_traffic_(const DecodedFrame &f) {
   last_any_frame_ms_ = now;
   if (f.cmd == 0x0 && f.checksum_ok) {
     water_temp_ = (float) f.data;
+    last_water_ms_ = now;
     last_board_frame_ms_ = now;
     if (burning_score_ > 0)
       burning_score_--;
@@ -253,8 +256,7 @@ bool NavienBus::tx_start_(int ci, const std::vector<Run> &runs) {
     return false;
   c.tx_idx = 0;
   c.tx_active = true;
-  tx_step_(ci);
-  return true;
+  return tx_step_(ci);
 }
 
 void NavienBus::stop_tx_() {
@@ -262,6 +264,7 @@ void NavienBus::stop_tx_() {
     Channel &c = ch_[ci];
     if (c.tx_timer != nullptr)
       esp_timer_stop(c.tx_timer);
+    c.tx_gen++;  // invalidate any callback already running
     c.tx_active = false;
     c.tx_idx = c.tx_runs.size();
     gpio_set_level(c.tx_gpio, 0);  // release bus; stale callbacks see tx_active=false
@@ -285,31 +288,40 @@ void NavienBus::tx_cb_(void *arg) {
   ctx->bus->tx_step_(ctx->ch);
 }
 
-void NavienBus::tx_step_(int ci) {
+bool NavienBus::tx_step_(int ci) {
   Channel &c = ch_[ci];
+  uint32_t gen = c.tx_gen.load();
   if (!c.tx_active) {
     gpio_set_level(c.tx_gpio, 0);
-    return;
+    return false;
   }
   if (c.tx_idx >= c.tx_runs.size()) {
     gpio_set_level(c.tx_gpio, 0);
     c.tx_active = false;
-    return;
+    return true;
   }
   const Run &r = c.tx_runs[c.tx_idx++];
   gpio_set_level(c.tx_gpio, r.low ? 1 : 0);  // LED on = pull bus low
-  if (esp_timer_start_once(c.tx_timer, r.dur > 40 ? r.dur : 40) != ESP_OK) {
+  if (esp_timer_start_once(c.tx_timer, r.dur > 40 ? r.dur : 40) != ESP_OK ||
+      c.tx_gen.load() != gen) {
     gpio_set_level(c.tx_gpio, 0);
     c.tx_active = false;
     c.tx_dropped++;
-    ESP_LOGW(TAG, "TX ch%d timer start failed, released", ci);
+    ESP_LOGW(TAG, "TX ch%d timer start failed/stopped, released", ci);
+    return false;
   }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
 void NavienBus::set_inserted_request(bool ins) {
-  if (ins)
-    machine_.request_insert(millis());
+  if (ins) {
+    for (int ci = 0; ci < 2; ci++) {
+      ch_[ci].edge_tail = ch_[ci].edge_head.load();
+      ch_[ci].framer.reset();
+    }
+    machine_.request_insert(millis(), ch_[0].frames_ok, ch_[1].frames_ok);
+  }
   else
     machine_.request_bypass();
   apply_machine_();
@@ -322,15 +334,25 @@ void NavienBus::set_remote_power(bool on) {
 
 void NavienBus::loop() {
   PollingComponent::loop();
-  uint32_t now_us = (uint32_t) esp_timer_get_time();
   for (int ci = 0; ci < 2; ci++) {
     Channel &c = ch_[ci];
-    while (c.edge_tail != c.edge_head) {
-      uint32_t t = c.edge_t[c.edge_tail];
-      bool pin_high = c.edge_lvl[c.edge_tail] != 0;
-      c.edge_tail = (c.edge_tail + 1) % Channel::EDGE_N;
+    while (c.edge_tail.load() != c.edge_head.load()) {
+      uint32_t tail = c.edge_tail.load();
+      uint32_t t = c.edge_t[tail];
+      bool pin_high = c.edge_lvl[tail] != 0;
+      c.edge_tail = (tail + 1) % Channel::EDGE_N;
       c.framer.feed_edge(t, pin_high);
     }
+    if (c.edge_overflow.load() > 0 || c.framer.overflowed()) {
+      ESP_LOGW(TAG, "RX ch%d overflow (edges %u), train invalidated", ci,
+               (unsigned) c.edge_overflow.load());
+      c.edge_overflow = 0;
+      c.framer.reset();
+      c.bad_streak++;
+    }
+    // Time snapshot AFTER draining edges, so poll never sees a time
+    // earlier than the newest edge it just fed the framer.
+    uint32_t now_us = (uint32_t) esp_timer_get_time();
     std::vector<Run> train;
     if (c.framer.poll(now_us, train) && train.size() > 2)
       emit_frame_(ci, train);
@@ -352,12 +374,15 @@ void NavienBus::update() {
     }
   }
   if (machine_.update(now, ch_[0].last_valid_ms, ch_[1].last_valid_ms,
-                      ch_[0].bad_streak, ch_[1].bad_streak))
+                      ch_[0].bad_streak, ch_[1].bad_streak,
+                      ch_[0].frames_ok, ch_[1].frames_ok))
     apply_machine_();
 
   // --- stale expiry, per quantity ---
-  if (last_board_frame_ms_ != 0 && (now - last_board_frame_ms_) > 10000)
+  if (last_water_ms_ != 0 && (now - last_water_ms_) > 10000)
     water_temp_ = NAN;
+  if (last_panel_frame_ms_ != 0 && (now - last_panel_frame_ms_) > 10000)
+    panel_on_ = false;  // binary sensor has no unknown; expire to OFF
   if (last_setpoint_ms_ != 0 && (now - last_setpoint_ms_) > 10000)
     effective_setpoint_ = NAN;
   if (last_burning_ms_ != 0 && (now - last_burning_ms_) > 10000)

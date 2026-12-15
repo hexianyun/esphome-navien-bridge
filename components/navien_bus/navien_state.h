@@ -27,11 +27,13 @@ class InsertMachine {
   }
   const char *fault_reason() const { return fault_reason_; }
 
-  void request_insert(uint32_t now_ms) {
+  void request_insert(uint32_t now_ms, uint32_t ok_a = 0, uint32_t ok_b = 0) {
     if (state_ == InsertState::INSERTING || state_ == InsertState::INSERTED)
       return;
     state_ = InsertState::INSERTING;
     insert_start_ms_ = now_ms;
+    base_ok_a_ = ok_a;  // fresh = valid-frame counter advanced past this
+    base_ok_b_ = ok_b;
     fault_reason_ = "";
   }
   void request_bypass() {
@@ -41,19 +43,24 @@ class InsertMachine {
   // last_valid_* are ms timestamps of last checksum-valid frame per
   // segment (0 = never). Returns true if state changed.
   bool update(uint32_t now_ms, uint32_t last_valid_a, uint32_t last_valid_b,
-              uint32_t bad_streak_a, uint32_t bad_streak_b) {
+              uint32_t bad_streak_a, uint32_t bad_streak_b,
+              uint32_t ok_a = 0, uint32_t ok_b = 0) {
     switch (state_) {
       case InsertState::INSERTING: {
-        bool fresh_a = last_valid_a != 0 && (int32_t) (last_valid_a - insert_start_ms_) >= 0;
-        bool fresh_b = last_valid_b != 0 && (int32_t) (last_valid_b - insert_start_ms_) >= 0;
-        if (fresh_a && fresh_b) {
-          state_ = InsertState::INSERTED;
-          return true;
-        }
+        // Window expiry is judged FIRST: frames arriving after the
+        // window never confirm insertion, however fresh they look.
+        bool fresh_a = ok_a > base_ok_a_ &&
+                       (int32_t) (last_valid_a - insert_start_ms_) > 0;
+        bool fresh_b = ok_b > base_ok_b_ &&
+                       (int32_t) (last_valid_b - insert_start_ms_) > 0;
         if ((uint32_t) (now_ms - insert_start_ms_) > INSERT_WINDOW_MS) {
           state_ = InsertState::FAULT;
           fault_reason_ = !fresh_a ? "insert: board segment no fresh frame"
                                    : "insert: thermostat segment no fresh frame";
+          return true;
+        }
+        if (fresh_a && fresh_b) {
+          state_ = InsertState::INSERTED;
           return true;
         }
         return false;
@@ -83,6 +90,7 @@ class InsertMachine {
  private:
   InsertState state_ = InsertState::BYPASS;
   uint32_t insert_start_ms_ = 0;
+  uint32_t base_ok_a_ = 0, base_ok_b_ = 0;
   const char *fault_reason_ = "";
 };
 

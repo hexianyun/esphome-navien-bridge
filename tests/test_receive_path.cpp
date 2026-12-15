@@ -79,21 +79,21 @@ int main() {
     m.request_insert(1000);
     CHECK(m.relays_on() && m.state() == InsertState::INSERTING, "inserting relays on");
     // bypass-era history (last_valid before insert) must not confirm
-    m.update(1100, 900, 900, 0, 0);
+    m.update(1100, 900, 900, 0, 0, 0, 0);
     CHECK(m.state() == InsertState::INSERTING, "stale history rejected");
     // fresh both sides
-    m.update(1200, 1150, 1180, 0, 0);
+    m.update(1200, 1150, 1180, 0, 0, 1, 1);
     CHECK(m.state() == InsertState::INSERTED, "both fresh -> inserted");
     // single-side silence
-    m.update(1200 + 10001, 1150, 11000, 0, 0);
+    m.update(1200 + 10001, 1150, 11000, 0, 0, 1, 5);
     CHECK(m.state() == InsertState::FAULT && !m.relays_on(), "board silence fault");
     // latched: update does not reinsert
-    m.update(20000, 19900, 19900, 0, 0);
+    m.update(20000, 19900, 19900, 0, 0, 9, 9);
     CHECK(m.state() == InsertState::FAULT, "fault latched");
     // manual retry
-    m.request_insert(21000);
+    m.request_insert(21000, 9, 9);
     CHECK(m.state() == InsertState::INSERTING, "manual retry");
-    m.update(21500, 21400, 21450, 0, 0);
+    m.update(21500, 21400, 21450, 0, 0, 10, 10);
     CHECK(m.state() == InsertState::INSERTED, "retry inserted");
     // manual exit
     m.request_bypass();
@@ -106,16 +106,44 @@ int main() {
     m.request_insert(0);
     m.update(1, 0, 0, 0, 0);
     CHECK(m.state() == InsertState::INSERTING, "no immediate fault");
-    m.update(5001, 0, 4000, 0, 0);
+    m.update(5001, 0, 4000, 0, 0, 0, 1);
     CHECK(m.state() == InsertState::FAULT, "window expiry fault");
   }
   {
     // checksum streak fault
     InsertMachine m;
     m.request_insert(0);
-    m.update(100, 50, 60, 0, 0);
-    m.update(200, 150, 160, 25, 0);
+    m.update(100, 50, 60, 0, 0, 1, 1);
+    m.update(200, 150, 160, 25, 0, 2, 2);
     CHECK(m.state() == InsertState::FAULT, "checksum streak fault");
+  }
+  {
+    // Window boundary: B frame first valid at 5.2s, update at 6s -> fault
+    InsertMachine m;
+    m.request_insert(0, 0, 0);
+    m.update(6000, 100, 5200, 0, 0, 1, 1);
+    CHECK(m.state() == InsertState::FAULT, "late fresh frame must not confirm");
+  }
+  {
+    // Same-millisecond history does not count as fresh
+    InsertMachine m;
+    m.request_insert(1000, 3, 3);
+    m.update(1100, 1000, 1000, 0, 0, 4, 4);
+    CHECK(m.state() == InsertState::INSERTING, "same-ms frame rejected");
+  }
+  {
+    // Framer timestamp regression: poll earlier than last edge
+    Framer fr;
+    fr.feed_edge(1000, false);
+    fr.feed_edge(2000, true);   // sync low start at 1000
+    std::vector<Run> out;
+    CHECK(!fr.poll(1990, out), "poll before last edge must not emit");
+    CHECK(!fr.poll(1500, out), "poll regression must not emit");
+  }
+  {
+    // Restart safety: a fresh machine always starts in bypass
+    InsertMachine m;
+    CHECK(m.state() == InsertState::BYPASS && !m.relays_on(), "restart starts bypass");
   }
   printf("%d/%d passed\n", total - fails, total);
   return fails ? 1 : 0;
