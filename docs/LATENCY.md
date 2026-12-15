@@ -19,10 +19,15 @@ not change *when* a frame can be forwarded.
   delayed by a redraw).
 
 ## Consequence
-In inserted mode the board frame reaches the thermostat ~12.8ms after it
-started instead of 6.39ms, and the thermostat reply reaches the board a
-further ~12.8ms later, i.e. the reply misses its original 6.66ms slot by
-roughly 19ms. Whether the board tolerates this (retry next 200ms cycle,
+Timeline, t=0 at board frame start. Original: board frame ends 6.39ms,
+thermostat reply starts 6.66ms, ends ~13.05ms. Store-and-forward: board
+frame fully received 6.39ms, retransmission ends ~12.8ms; thermostat
+then replies (assuming it answers 0.28ms after frame end, as captured),
+reply fully received by the module ~19.5ms, retransmitted to the board
+ending ~25.9ms. So the reply *start* at the board is ~19.5ms vs the
+original 6.66ms slot: about 12.8ms late at start, 12.8ms late at end.
+(Earlier draft mixed reply start/end points; this is the corrected
+accounting.) Whether the board tolerates this (retry next 200ms cycle,
 error state, or ignore) is **unknown and must be measured on the real
 boiler**; no capture evidence establishes the tolerance window.
 

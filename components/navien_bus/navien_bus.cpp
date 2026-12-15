@@ -83,9 +83,8 @@ void NavienBus::setup() {
     gpio_config(&tx_cfg);
     gpio_set_level(c.tx_gpio, 0);  // PC817 LED off = bus released
 
-    c.cur_pin_high = gpio_get_level(c.rx_gpio) != 0;
-    c.sample_lvl = c.cur_pin_high ? 1 : 0;
-    c.cur_run_start = (uint32_t) esp_timer_get_time();
+    c.sample_lvl = (uint8_t) gpio_get_level(c.rx_gpio);
+    c.framer.feed_edge((uint32_t) esp_timer_get_time(), c.sample_lvl != 0);
 
     isr_ctx[i] = {this, i};
     esp_timer_create_args_t targs{};
@@ -112,7 +111,9 @@ void NavienBus::setup() {
   esp_timer_create(&sargs, &sample_timer_);
   esp_timer_start_periodic(sample_timer_, 25);
 
-  insert_requested_ = auto_insert_;
+  if (auto_insert_)
+    machine_.request_insert(millis());
+  apply_machine_();
   ESP_LOGI(TAG, "setup done, auto_insert=%s", YESNO(auto_insert_));
 }
 
@@ -125,36 +126,10 @@ void NavienBus::dump_config() {
 // ---------------------------------------------------------------------------
 // RX: edges -> runs -> trains -> frames.
 // Pin level semantics: pin HIGH = bus LOW (PC817 receiver inverts).
-void NavienBus::feed_edge_(int ci, uint32_t t, bool pin_high) {
-  Channel &c = ch_[ci];
-  uint32_t dur = t - c.cur_run_start;
-  bool closed_bus_low = c.cur_pin_high;  // pin was HIGH during the closed run
-  c.cur_pin_high = pin_high;
-  c.cur_run_start = t;
-  if (dur > 0)
-    push_run_(ci, closed_bus_low, dur);
-}
-
-void NavienBus::push_run_(int ci, bool bus_low, uint32_t dur) {
-  Channel &c = ch_[ci];
-  if (c.runs.empty())
-    c.train_start_us = (uint32_t) esp_timer_get_time() - dur;
-  c.runs.push_back({bus_low, dur});
-  if (c.runs.size() > 512) {  // runaway protection
-    c.runs.clear();
-    return;
-  }
-  if (dur > 3000 && !bus_low) {  // a long idle-high run just closed the train
-    if (c.runs.size() > 2)
-      emit_frame_(ci, c.runs);
-    c.runs.clear();
-  }
-}
-
 void NavienBus::emit_frame_(int ci, const std::vector<Run> &train) {
   Channel &c = ch_[ci];
   c.last_frame_ms = millis();
-  if (!inserted_) {
+  if (!machine_.relays_on()) {
     // Bypass: the thermostat-side channel hears the whole bus (the boiler-side
     // channel is disconnected by the relays). Decode for monitoring only.
     {
@@ -211,6 +186,7 @@ void NavienBus::note_traffic_(const DecodedFrame &f) {
     last_board_frame_ms_ = now;
     if (burning_score_ < 10)
       burning_score_ += 2;
+    last_burning_ms_ = now;
   }
   if (f.value == FRAME_VALUE_OFF) {
     panel_on_ = false;
@@ -218,8 +194,10 @@ void NavienBus::note_traffic_(const DecodedFrame &f) {
   } else if (f.cmd == 0xB) {
     panel_on_ = true;
     last_panel_frame_ms_ = now;
-    if (f.is_setpoint && !override_enabled_ && remote_power_)
+    if (f.is_setpoint && !override_enabled_ && remote_power_) {
       effective_setpoint_ = (float) f.setpoint_temp;
+      last_setpoint_ms_ = now;
+    }
   }
 }
 
@@ -237,8 +215,10 @@ void NavienBus::on_frame_(int from_ch, const std::vector<Run> &runs, const Decod
   }
   if (override_enabled_ && f.is_setpoint && f.checksum_ok) {
     int t = (int) std::lround(override_temp_);
-    tx_start_(to_ch, synthesize_frame(make_setpoint_frame(t)));
-    effective_setpoint_ = (float) t;
+    if (tx_start_(to_ch, synthesize_frame(make_setpoint_frame(t)))) {
+      effective_setpoint_ = (float) t;
+      last_setpoint_ms_ = millis();
+    }
     return;
   }
   tx_start_(to_ch, runs);
@@ -247,14 +227,14 @@ void NavienBus::on_frame_(int from_ch, const std::vector<Run> &runs, const Decod
 // ---------------------------------------------------------------------------
 // TX engine: esp_timer one-shot chain playing a run list. Self-terminating:
 // a hung CPU can never hold the bus down, and GPIO reset releases the bus.
-void NavienBus::tx_start_(int ci, const std::vector<Run> &runs) {
+bool NavienBus::tx_start_(int ci, const std::vector<Run> &runs) {
   Channel &c = ch_[ci];
   if (runs.empty())
-    return;
+    return false;
   if (c.tx_active) {
     c.tx_dropped++;
     ESP_LOGW(TAG, "TX ch%d busy, frame dropped (total %u)", ci, (unsigned) c.tx_dropped);
-    return;
+    return false;
   }
   c.tx_runs.clear();
   for (auto &r : runs) {
@@ -270,10 +250,34 @@ void NavienBus::tx_start_(int ci, const std::vector<Run> &runs) {
   while (c.tx_runs.size() > 1 && !c.tx_runs.back().low)
     c.tx_runs.pop_back();
   if (c.tx_runs.empty())
-    return;
+    return false;
   c.tx_idx = 0;
   c.tx_active = true;
   tx_step_(ci);
+  return true;
+}
+
+void NavienBus::stop_tx_() {
+  for (int ci = 0; ci < 2; ci++) {
+    Channel &c = ch_[ci];
+    if (c.tx_timer != nullptr)
+      esp_timer_stop(c.tx_timer);
+    c.tx_active = false;
+    c.tx_idx = c.tx_runs.size();
+    gpio_set_level(c.tx_gpio, 0);  // release bus; stale callbacks see tx_active=false
+  }
+}
+
+void NavienBus::apply_machine_() {
+  bool on = machine_.relays_on();
+  if (!on)
+    stop_tx_();
+  gpio_set_level(pin_num(relay1_pin_), on ? 1 : 0);
+  gpio_set_level(pin_num(relay2_pin_), on ? 1 : 0);
+  if (inserted_binary_ != nullptr)
+    inserted_binary_->publish_state(machine_.state() == InsertState::INSERTED);
+  ESP_LOGI(TAG, "insert state -> %d relays=%s fault=%s", (int) machine_.state(),
+           ONOFF(on), machine_.fault_reason());
 }
 
 void NavienBus::tx_cb_(void *arg) {
@@ -283,6 +287,10 @@ void NavienBus::tx_cb_(void *arg) {
 
 void NavienBus::tx_step_(int ci) {
   Channel &c = ch_[ci];
+  if (!c.tx_active) {
+    gpio_set_level(c.tx_gpio, 0);
+    return;
+  }
   if (c.tx_idx >= c.tx_runs.size()) {
     gpio_set_level(c.tx_gpio, 0);
     c.tx_active = false;
@@ -290,25 +298,21 @@ void NavienBus::tx_step_(int ci) {
   }
   const Run &r = c.tx_runs[c.tx_idx++];
   gpio_set_level(c.tx_gpio, r.low ? 1 : 0);  // LED on = pull bus low
-  esp_timer_start_once(c.tx_timer, r.dur > 40 ? r.dur : 40);
+  if (esp_timer_start_once(c.tx_timer, r.dur > 40 ? r.dur : 40) != ESP_OK) {
+    gpio_set_level(c.tx_gpio, 0);
+    c.tx_active = false;
+    c.tx_dropped++;
+    ESP_LOGW(TAG, "TX ch%d timer start failed, released", ci);
+  }
 }
 
 // ---------------------------------------------------------------------------
-void NavienBus::set_relays_(bool inserted) {
-  inserted_ = inserted;
-  gpio_set_level(pin_num(relay1_pin_), inserted ? 1 : 0);
-  gpio_set_level(pin_num(relay2_pin_), inserted ? 1 : 0);
-  if (inserted_binary_ != nullptr)
-    inserted_binary_->publish_state(inserted);
-  ESP_LOGI(TAG, "relays -> %s", inserted ? "INSERTED" : "BYPASS");
-}
-
 void NavienBus::set_inserted_request(bool ins) {
-  insert_requested_ = ins;
-  if (!ins)
-    set_relays_(false);
+  if (ins)
+    machine_.request_insert(millis());
   else
-    fault_latched_ = false;  // manual retry clears a latched fault
+    machine_.request_bypass();
+  apply_machine_();
 }
 
 void NavienBus::set_remote_power(bool on) {
@@ -317,7 +321,7 @@ void NavienBus::set_remote_power(bool on) {
 }
 
 void NavienBus::loop() {
-  PollingComponent::loop();  // drives update() on the 1s schedule
+  PollingComponent::loop();
   uint32_t now_us = (uint32_t) esp_timer_get_time();
   for (int ci = 0; ci < 2; ci++) {
     Channel &c = ch_[ci];
@@ -325,27 +329,11 @@ void NavienBus::loop() {
       uint32_t t = c.edge_t[c.edge_tail];
       bool pin_high = c.edge_lvl[c.edge_tail] != 0;
       c.edge_tail = (c.edge_tail + 1) % Channel::EDGE_N;
-      feed_edge_(ci, t, pin_high);
+      c.framer.feed_edge(t, pin_high);
     }
-    // If the line has been idle-high for >4ms, any collected runs form a
-    // complete train (longest intra-frame run is ~3.2ms). Flush it so frames
-    // are forwarded within a few ms instead of waiting for the next burst.
-    // Early emit: once a full frame time (sync 2ms + 20 bits) has elapsed
-    // since the train's first run and the line is idle-high, the frame is
-    // complete; do not wait out the full idle confirmation. This trims
-    // store-and-forward latency but does not eliminate it (see
-    // docs/LATENCY.md).
-    bool frame_time_done = inserted_ && !c.runs.empty() && !c.cur_pin_high &&
-                           (uint32_t) (now_us - c.train_start_us) > 6600;
-    if (!c.runs.empty() && !c.cur_pin_high &&
-        (frame_time_done || (uint32_t) (now_us - c.cur_run_start) > 1600)) {
-      std::vector<Run> train = c.runs;
-      // Close the trailing idle-high run so a final 0 bit merged into idle
-      // is present in the train (decoder also treats beyond-end as idle).
-      train.push_back({false, (uint32_t) (now_us - c.cur_run_start)});
-      c.runs.clear();
+    std::vector<Run> train;
+    if (c.framer.poll(now_us, train) && train.size() > 2)
       emit_frame_(ci, train);
-    }
   }
 }
 
@@ -356,63 +344,45 @@ void NavienBus::update() {
     last_stat_ms = now;
     for (int ci = 0; ci < 2; ci++) {
       Channel &c = ch_[ci];
-      ESP_LOGI(TAG, "STAT ch%d gpio=%d lvl=%d edges=%u runs=%u pin_high=%d ok=%u bad=%u txdrop=%u inserted=%d fault=%s", ci, (int) c.rx_gpio, (int) gpio_get_level(c.rx_gpio),
-               (unsigned) c.edge_total, (unsigned) c.runs.size(), (int) c.cur_pin_high,
-               (unsigned) c.frames_ok, (unsigned) c.frames_bad, (unsigned) c.tx_dropped, (int) inserted_, fault_reason_);
+      ESP_LOGI(TAG, "STAT ch%d gpio=%d lvl=%d edges=%u runs=%u ok=%u bad=%u txdrop=%u state=%d fault=%s",
+               ci, (int) c.rx_gpio, (int) gpio_get_level(c.rx_gpio),
+               (unsigned) c.edge_total, (unsigned) c.framer.size(),
+               (unsigned) c.frames_ok, (unsigned) c.frames_bad, (unsigned) c.tx_dropped,
+               (int) machine_.state(), machine_.fault_reason());
     }
   }
-  // --- health / insertion management ---
-  bool traffic = last_any_frame_ms_ != 0 && (now - last_any_frame_ms_) < 3000;
-  if (traffic) {
-    if (healthy_since_ms_ == 0)
-      healthy_since_ms_ = now;
-  } else {
-    healthy_since_ms_ = 0;
-  }
-  bool healthy = healthy_since_ms_ != 0 && (now - healthy_since_ms_) > 3000;
+  if (machine_.update(now, ch_[0].last_valid_ms, ch_[1].last_valid_ms,
+                      ch_[0].bad_streak, ch_[1].bad_streak))
+    apply_machine_();
 
-  if (!inserted_ && insert_requested_ && healthy && !fault_latched_)
-    set_relays_(true);
-  if (inserted_) {
-    const char *fault = nullptr;
-    for (int ci = 0; ci < 2; ci++) {
-      Channel &c = ch_[ci];
-      if (c.last_valid_ms == 0 || (now - c.last_valid_ms) > 10000)
-        fault = ci == 0 ? "board segment silent" : "thermostat segment silent";
-      if (c.bad_streak >= 25)
-        fault = ci == 0 ? "board segment checksum errors" : "thermostat segment checksum errors";
-    }
-    if (fault != nullptr) {
-      ESP_LOGW(TAG, "%s while inserted -> dropping to bypass", fault);
-      for (int ci = 0; ci < 2; ci++)
-        gpio_set_level(ch_[ci].tx_gpio, 0);  // release TX before relays drop
-      set_relays_(false);
-      fault_latched_ = true;
-      fault_reason_ = fault;
-    }
-  }
-
-  // --- stale expiry: do not leave old temperatures standing in HA ---
+  // --- stale expiry, per quantity ---
   if (last_board_frame_ms_ != 0 && (now - last_board_frame_ms_) > 10000)
     water_temp_ = NAN;
-  if (last_panel_frame_ms_ != 0 && (now - last_panel_frame_ms_) > 10000)
+  if (last_setpoint_ms_ != 0 && (now - last_setpoint_ms_) > 10000)
     effective_setpoint_ = NAN;
+  if (last_burning_ms_ != 0 && (now - last_burning_ms_) > 10000)
+    burning_score_ = 0;
 
-  // --- entity publishing ---
   if (water_sensor_ != nullptr)
     water_sensor_->publish_state(water_temp_);
   if (setpoint_sensor_ != nullptr)
     setpoint_sensor_->publish_state(effective_setpoint_);
   if (power_binary_ != nullptr)
     power_binary_->publish_state(panel_on_);
-  if (last_board_frame_ms_ != 0 && (now - last_board_frame_ms_) > 10000)
-    burning_score_ = 0;
   burning_ = burning_score_ >= 6;
   if (burning_binary_ != nullptr)
     burning_binary_->publish_state(burning_);
 }
 
 // ---------------------------------------------------------------------------
+void NavienSwitch::setup() {
+  // ESPHome switch platforms must apply the restore mode themselves;
+  // without this, restore_mode in YAML has no effect.
+  auto initial = this->get_initial_state_with_restore_mode();
+  if (initial.has_value())
+    this->write_state(*initial);
+}
+
 void NavienSwitch::write_state(bool state) {
   if (hub_ != nullptr) {
     switch (kind_) {

@@ -30,3 +30,14 @@ vs BD302/BF39B in earlier manual analysis - last-bit sampling of aux
 frames is marginal and needs investigation before relying on aux-frame
 semantics. Capture replay is offline evidence only, not real-device
 validation.
+
+## Production receive-path tests
+`tests/test_receive_path.cpp` drives the production `Framer` and
+`InsertMachine` headers edge by edge: synthetic frames at loop periods
+250us-20ms with phase offsets, real capture-3 replay at 1ms/3ms/51ms
+loop (51ms = display-redraw backlog), first-insert confirmation,
+stale-history rejection, single-side silence, checksum-streak fault,
+fault latch, manual retry/exit, insert-window expiry.
+
+    g++ -std=c++17 -Wall -I components/navien_bus tests/test_receive_path.cpp -o /tmp/test_rx
+    /tmp/test_rx

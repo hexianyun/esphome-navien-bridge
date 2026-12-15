@@ -50,6 +50,35 @@ separate and still required.
 - Leaving thermostat on A and only intercepting one wire: breaks the
   two-wire signalling; rejected.
 
+## Back-feed / interlock (added after independent review)
+An isolated DC-DC does NOT prevent its output from back-feeding the
+board supply: in bypass (relays released) the NC segment is connected
+straight to the board bus, so an always-on B feed would parallel the
+board 22V supply, drive reverse current into the board, and fight its
+pull-down signalling. The earlier draft must not be built as drawn.
+Required interlock, in order of preference:
+1. Enable the DC-DC only while relays are energised: gate its enable
+   (or input switch) from the same GPIO that drives the relays, with a
+   hardware AND so a hung ESP32 with relays released cannot leave the
+   feed on; add a series Schottky diode in the feed as a second barrier
+   against reverse current (account for its drop in the voltage budget).
+2. Sequencing: feed on only after relay contacts have transferred
+   (delay ~50ms after energising), feed off before relays release on
+   fault/manual exit, so the thermostat never sees both supplies and
+   the board never sees the feed. Thermostat reboot on each transition
+   must be observed on the bench (display restart, frame resumption
+   time) and the insert window sized accordingly.
+3. Light-load voltage: isolated DC-DC modules often rise well above
+   nominal at light load; clamp with the TVS and verify B voltage at
+   thermostat idle draw, not just under load.
+4. Power-loss recovery: module supply loss drops relays to bypass and
+   must also kill the feed (same 5V rail) so the original system is
+   restored with no parallel source.
+Switching transients on the bus during relay transfer (contact bounce,
+thermostat input capacitance) must be scope-checked before inserted
+operation.
+
 ## Status
-Design proposal only. No values are final until the measurements above
-are taken. Hardware change required; cannot be fixed in software.
+Design proposal only, not a build instruction. No values are final
+until the measurements above are taken. Hardware change required;
+cannot be fixed in software.

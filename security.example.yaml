@@ -1,0 +1,24 @@
+# Per-device security overlay. Copy the values into a local secrets.yaml
+# (never commit it) and build your own firmware; the public prebuilt
+# image cannot embed per-device credentials.
+# Usage: esphome compile navien.yaml with the blocks below merged in
+# (ESPHome `packages:` include or manual merge), secrets.yaml alongside:
+#   api_key: "<base64 32-byte key, esphome generate>"
+#   ota_password: "<per-device>"
+#   web_username: "<per-device>"
+#   web_password: "<per-device>"
+#   ap_password: "<per-device, min 8 chars>"
+api:
+  encryption:
+    key: !secret api_key
+ota:
+  - platform: esphome
+    password: !secret ota_password
+web_server:
+  auth:
+    username: !secret web_username
+    password: !secret web_password
+wifi:
+  ap:
+    ssid: "Navien Bridge"
+    password: !secret ap_password

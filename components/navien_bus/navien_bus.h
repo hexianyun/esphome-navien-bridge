@@ -35,6 +35,8 @@
 #include <cstdint>
 #include <vector>
 #include "navien_protocol.h"
+#include "navien_framer.h"
+#include "navien_state.h"
 
 namespace esphome {
 namespace navien_bus {
@@ -69,7 +71,7 @@ class NavienBus : public PollingComponent {
   void set_remote_power(bool on);
   bool get_remote_power() const { return remote_power_; }
   void set_inserted_request(bool ins);
-  bool get_inserted() const { return inserted_; }
+  bool get_inserted() const { return machine_.state() == InsertState::INSERTED; }
 
  protected:
   // ---------- RX ----------
@@ -84,12 +86,7 @@ class NavienBus : public PollingComponent {
     volatile uint32_t edge_total = 0;
     uint8_t sample_lvl = 0;
     uint32_t edge_tail = 0;                  // read by loop
-    // run builder (pin HIGH = bus LOW through the PC817 receiver)
-    bool cur_pin_high = false;  // pin level of the currently open run
-    uint32_t cur_run_start = 0;
-    // burst assembly
-    std::vector<Run> runs;
-    uint32_t train_start_us = 0;
+    Framer framer;
     // TX
     std::vector<Run> tx_runs;
     size_t tx_idx = 0;
@@ -115,11 +112,8 @@ class NavienBus : public PollingComponent {
   binary_sensor::BinarySensor *burning_binary_{nullptr};
   binary_sensor::BinarySensor *inserted_binary_{nullptr};
 
-  bool auto_insert_{true};
-  bool inserted_{false};
-  bool insert_requested_{false};
-  bool fault_latched_{false};
-  const char *fault_reason_{""};
+  bool auto_insert_{false};
+  InsertMachine machine_;
   bool override_enabled_{false};
   float override_temp_{45.0f};
   bool remote_power_{true};
@@ -132,25 +126,26 @@ class NavienBus : public PollingComponent {
   int burning_score_{0};
   uint32_t last_board_frame_ms_{0};
   uint32_t last_panel_frame_ms_{0};
+  uint32_t last_setpoint_ms_{0};
+  uint32_t last_burning_ms_{0};
   uint32_t last_any_frame_ms_{0};
-  uint32_t healthy_since_ms_{0};
 
   static void IRAM_ATTR isr_(void *arg);
   static void sample_cb_(void *arg);
   esp_timer_handle_t sample_timer_ = nullptr;
-  void feed_edge_(int c, uint32_t t_us, bool pin_high);
-  void push_run_(int c, bool bus_low, uint32_t dur_us);
   void emit_frame_(int c, const std::vector<Run> &burst_runs);
   void on_frame_(int from_ch, const std::vector<Run> &runs, const DecodedFrame &f);
-  void tx_start_(int c, const std::vector<Run> &runs);
+  bool tx_start_(int c, const std::vector<Run> &runs);
+  void stop_tx_();
+  void apply_machine_();
   static void tx_cb_(void *arg);
   void tx_step_(int c);
-  void set_relays_(bool inserted);
   void note_traffic_(const DecodedFrame &f);
 };
 
 class NavienSwitch : public switch_::Switch, public Component {
  public:
+  void setup() override;
   void set_hub(NavienBus *hub) { hub_ = hub; }
   void set_kind(int kind) { kind_ = kind; }  // 0=override 1=remote_power 2=inserted
   void dump_config() override;

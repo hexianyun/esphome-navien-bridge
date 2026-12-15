@@ -1,0 +1,122 @@
+// Production receive-path tests: Framer + InsertMachine from the firmware
+// headers, driven edge by edge (synthetic and real capture replay).
+// Build: g++ -std=c++17 -I components/navien_bus tests/test_receive_path.cpp -o /tmp/test_rx
+#include "navien_framer.h"
+#include "navien_state.h"
+#include <cstdio>
+#include <fstream>
+#include <set>
+#include <string>
+using namespace esphome::navien_bus;
+static int fails = 0, total = 0;
+#define CHECK(cond, ...) do { total++; if (!(cond)) { fails++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+// Feed runs as edges into a Framer, polling every loop_us with phase offset;
+// collect decoded valid frame values.
+static std::set<uint32_t> replay(std::vector<Run> runs, uint32_t loop_us, uint32_t phase_us) {
+  runs.insert(runs.begin(), {false, 1000});  // idle-high before first frame
+  Framer fr;
+  std::set<uint32_t> seen;
+  uint32_t t = 0;
+  size_t i = 0;
+  bool pin_high = false;  // bus idle high = pin low
+  fr.feed_edge(0, pin_high);
+  uint32_t next_poll = phase_us;
+  auto poll = [&](uint32_t now) {
+    std::vector<Run> train;
+    if (fr.poll(now, train))
+      for (auto &f : decode_all(train))
+        if (f.ok && (f.checksum_ok || f.value == 0xAB300)) seen.insert(f.value);
+  };
+  while (i < runs.size()) {
+    uint32_t edge_t = t + runs[i].dur;
+    while (next_poll < edge_t) { poll(next_poll); next_poll += loop_us; }
+    t = edge_t;
+    pin_high = runs[i].low;  // entering run i+1 level handled by edge below
+    // edge at end of run i: level becomes runs[i+1].low (pin high = bus low)
+    bool next_pin_high = (i + 1 < runs.size()) ? runs[i + 1].low : false;
+    fr.feed_edge(t, next_pin_high);
+    i++;
+  }
+  for (uint32_t now = t; now <= t + 20000 + loop_us; now += loop_us) poll(now);
+  return seen;
+}
+
+int main() {
+  // 02320 board frame with long internal high run, various loop periods
+  auto frame = synthesize_frame(0x02320);
+  // stretch one high run to 2319us like capture-3 (insert extra idle-like
+  // high inside frame is not protocol-legal; instead test real capture)
+  for (uint32_t loop : {250u, 1000u, 5000u, 20000u})
+    for (uint32_t phase : {0u, 333u, 777u}) {
+      auto seen = replay(frame, loop, phase);
+      CHECK(seen.count(0x02320), "02320 loop=%u phase=%u", loop, phase);
+    }
+  // CA3FF through framer
+  for (uint32_t loop : {1000u, 7000u}) {
+    auto seen = replay(synthesize_frame(0xCA3FF), loop, 0);
+    CHECK(seen.count(0xCA3FF), "CA3FF framer loop=%u", loop);
+  }
+  // Real capture-3 edge replay at 1ms loop, two phases; backlog 51ms loop
+  std::vector<Run> cap;
+  std::ifstream in("tests/captures/capture-3.runs");
+  CHECK(in.good(), "capture-3 runs present");
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    int lvl; unsigned dur;
+    if (sscanf(line.c_str(), "%d %u", &lvl, &dur) == 2) cap.push_back({lvl == 0, dur});
+  }
+  for (uint32_t loop : {1000u, 3000u, 51000u}) {
+    auto seen = replay(cap, loop, 0);
+    CHECK(seen.count(0xCA3FF) && seen.count(0xB13AC) && seen.count(0x02320),
+          "capture-3 replay loop=%u distinct=%u", loop, (unsigned) seen.size());
+  }
+  // --- Insert state machine ---
+  {
+    InsertMachine m;
+    CHECK(m.state() == InsertState::BYPASS && !m.relays_on(), "initial bypass");
+    m.request_insert(1000);
+    CHECK(m.relays_on() && m.state() == InsertState::INSERTING, "inserting relays on");
+    // bypass-era history (last_valid before insert) must not confirm
+    m.update(1100, 900, 900, 0, 0);
+    CHECK(m.state() == InsertState::INSERTING, "stale history rejected");
+    // fresh both sides
+    m.update(1200, 1150, 1180, 0, 0);
+    CHECK(m.state() == InsertState::INSERTED, "both fresh -> inserted");
+    // single-side silence
+    m.update(1200 + 10001, 1150, 11000, 0, 0);
+    CHECK(m.state() == InsertState::FAULT && !m.relays_on(), "board silence fault");
+    // latched: update does not reinsert
+    m.update(20000, 19900, 19900, 0, 0);
+    CHECK(m.state() == InsertState::FAULT, "fault latched");
+    // manual retry
+    m.request_insert(21000);
+    CHECK(m.state() == InsertState::INSERTING, "manual retry");
+    m.update(21500, 21400, 21450, 0, 0);
+    CHECK(m.state() == InsertState::INSERTED, "retry inserted");
+    // manual exit
+    m.request_bypass();
+    CHECK(m.state() == InsertState::BYPASS && !m.relays_on(), "manual exit");
+  }
+  {
+    // first insert with A segment never producing a frame -> window fault,
+    // not immediate fault in the same update
+    InsertMachine m;
+    m.request_insert(0);
+    m.update(1, 0, 0, 0, 0);
+    CHECK(m.state() == InsertState::INSERTING, "no immediate fault");
+    m.update(5001, 0, 4000, 0, 0);
+    CHECK(m.state() == InsertState::FAULT, "window expiry fault");
+  }
+  {
+    // checksum streak fault
+    InsertMachine m;
+    m.request_insert(0);
+    m.update(100, 50, 60, 0, 0);
+    m.update(200, 150, 160, 25, 0);
+    CHECK(m.state() == InsertState::FAULT, "checksum streak fault");
+  }
+  printf("%d/%d passed\n", total - fails, total);
+  return fails ? 1 : 0;
+}
