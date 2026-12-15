@@ -11,7 +11,7 @@ esphome:
   friendly_name: 壁挂炉桥接模块
   project:
     name: "hexianyun.esphome-navien-bridge"
-    version: "1.4.0-dev"
+    version: "1.4.0"
 
 esp32:
   board: esp32-s3-devkitc-1
