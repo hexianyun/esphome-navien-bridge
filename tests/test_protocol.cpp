@@ -3,6 +3,9 @@
 #include "navien_protocol.h"
 #include <cstdio>
 #include <random>
+#include <fstream>
+#include <set>
+#include <string>
 using namespace esphome::navien_bus;
 static int fails = 0, total = 0;
 #define CHECK(cond, ...) do { total++; if (!(cond)) { fails++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -73,6 +76,44 @@ int main() {
   uint32_t bad = make_setpoint_frame(50) ^ 0x10;
   auto bf = decode_burst(synthesize_frame(bad));
   CHECK(!bf.checksum_ok, "corrupted frame checksum passed");
+  // --- Real capture replay (sigrok .sr, D0 divider midpoint, 1MHz) ---
+  // tests/captures/*.runs are extracted run lists; see tests/README.md.
+  for (const char *path : {"tests/captures/capture-2.runs", "tests/captures/capture-3.runs",
+                           "tests/captures/capture-124.runs"}) {
+    std::ifstream in(path);
+    CHECK(in.good(), "capture file missing: %s", path);
+    if (!in.good()) continue;
+    std::vector<Run> train;
+    std::set<uint32_t> seen;
+    int valid = 0;
+    std::string line;
+    auto flush = [&]() {
+      for (auto &f : decode_all(train))
+        if (f.ok && (f.checksum_ok || f.value == 0xAB300)) { valid++; seen.insert(f.value); }
+      train.clear();
+    };
+    while (std::getline(in, line)) {
+      if (line.empty() || line[0] == '#') continue;
+      int lvl; unsigned dur;
+      if (sscanf(line.c_str(), "%d %u", &lvl, &dur) != 2) continue;
+      train.push_back({lvl == 0, dur});  // D0 low = bus low
+      if (lvl == 1 && dur > 3000) flush();
+    }
+    flush();
+    printf("%s: %d valid frames, %u distinct\n", path, valid, (unsigned) seen.size());
+    CHECK(valid > 50, "%s too few valid frames: %d", path, valid);
+    if (std::string(path).find("capture-3") != std::string::npos) {
+      CHECK(seen.count(0xCA3FF), "capture-3 missing CA3FF");
+      CHECK(seen.count(0xB13AC), "capture-3 missing B13AC");
+      CHECK(seen.count(0xBA32D), "capture-3 missing BA32D (45C direct)");
+    }
+    if (std::string(path).find("capture-124") != std::string::npos) {
+      // 40..80 sweep: most direct setpoint frames should appear
+      int found = 0;
+      for (int t = 40; t <= 80; t += 5) if (seen.count(make_setpoint_frame(t))) found++;
+      CHECK(found >= 7, "capture-124 sweep frames found %d/9", found);
+    }
+  }
   printf("%d/%d passed\n", total - fails, total);
   return fails ? 1 : 0;
 }

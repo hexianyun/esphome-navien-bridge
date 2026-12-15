@@ -89,6 +89,7 @@ class NavienBus : public PollingComponent {
     uint32_t cur_run_start = 0;
     // burst assembly
     std::vector<Run> runs;
+    uint32_t train_start_us = 0;
     // TX
     std::vector<Run> tx_runs;
     size_t tx_idx = 0;

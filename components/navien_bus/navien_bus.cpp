@@ -137,6 +137,8 @@ void NavienBus::feed_edge_(int ci, uint32_t t, bool pin_high) {
 
 void NavienBus::push_run_(int ci, bool bus_low, uint32_t dur) {
   Channel &c = ch_[ci];
+  if (c.runs.empty())
+    c.train_start_us = (uint32_t) esp_timer_get_time() - dur;
   c.runs.push_back({bus_low, dur});
   if (c.runs.size() > 512) {  // runaway protection
     c.runs.clear();
@@ -328,7 +330,15 @@ void NavienBus::loop() {
     // If the line has been idle-high for >4ms, any collected runs form a
     // complete train (longest intra-frame run is ~3.2ms). Flush it so frames
     // are forwarded within a few ms instead of waiting for the next burst.
-    if (!c.runs.empty() && !c.cur_pin_high && (uint32_t) (now_us - c.cur_run_start) > 1600) {
+    // Early emit: once a full frame time (sync 2ms + 20 bits) has elapsed
+    // since the train's first run and the line is idle-high, the frame is
+    // complete; do not wait out the full idle confirmation. This trims
+    // store-and-forward latency but does not eliminate it (see
+    // docs/LATENCY.md).
+    bool frame_time_done = inserted_ && !c.runs.empty() && !c.cur_pin_high &&
+                           (uint32_t) (now_us - c.train_start_us) > 6600;
+    if (!c.runs.empty() && !c.cur_pin_high &&
+        (frame_time_done || (uint32_t) (now_us - c.cur_run_start) > 1600)) {
       std::vector<Run> train = c.runs;
       // Close the trailing idle-high run so a final 0 bit merged into idle
       // is present in the train (decoder also treats beyond-end as idle).
